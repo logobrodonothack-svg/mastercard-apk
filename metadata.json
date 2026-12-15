@@ -1,0 +1,6 @@
+{
+  "name": "MasterCard",
+  "description": "MasterCard creator platform with Home, Shorts, Photo & Video Upload, Messages, Library, Channels, Comments, Account Switching, and Notifications.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

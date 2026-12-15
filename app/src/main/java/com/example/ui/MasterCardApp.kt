@@ -1,0 +1,609 @@
+package com.example.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Message
+import androidx.compose.material.icons.automirrored.outlined.Message
+import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.R
+import com.example.auth.attemptAutoSignIn
+import com.example.auth.signOutUser
+import com.example.data.model.MediaPost
+import com.example.data.model.MediaType
+import com.example.data.model.UiState
+import com.example.data.repository.MasterCardRepository
+import com.example.ui.auth.AuthScreen
+import com.example.ui.components.MasterCardCirclesMark
+import com.example.ui.screens.AccountSetupScreen
+import com.example.ui.screens.ChannelScreen
+import com.example.ui.screens.CreateScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.MessagesScreen
+import com.example.ui.screens.NotificationsScreen
+import com.example.ui.screens.PostCommentsBottomSheet
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.ShortsScreen
+import com.example.ui.screens.SwitchAccountScreen
+import com.example.ui.viewmodel.MasterCardViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+
+private enum class MasterCardTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+) {
+    HOME("Home", Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
+    SHORTS("Shorts", Icons.Filled.PlayCircle, Icons.Outlined.PlayCircle, "nav_shorts"),
+    CREATE("Create", Icons.Filled.AddCircle, Icons.Outlined.AddCircleOutline, "nav_create"),
+    MESSAGES(
+        "Messages",
+        Icons.AutoMirrored.Filled.Message,
+        Icons.AutoMirrored.Outlined.Message,
+        "nav_messages"
+    ),
+    LIBRARY("Library", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary, "nav_library")
+}
+
+@Composable
+fun AppNavigation() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var checkingAutoSignIn by remember { mutableStateOf(Firebase.auth.currentUser == null) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+            if (auth.currentUser != null) {
+                checkingAutoSignIn = false
+            }
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    LaunchedEffect(Unit) {
+        if (Firebase.auth.currentUser == null) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {
+                    currentUser = Firebase.auth.currentUser
+                    checkingAutoSignIn = false
+                },
+                onUnauthenticated = {
+                    checkingAutoSignIn = false
+                },
+                scope = scope
+            )
+        }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        if (checkingAutoSignIn) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            AuthScreen(
+                onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+            )
+        }
+    } else {
+        val uid = user.uid
+        key(uid) {
+            AuthenticatedMasterCardShell(
+                currentUserId = uid,
+                initialEmail = user.email.orEmpty(),
+                initialDisplayName = user.displayName.orEmpty(),
+                onSignOut = {
+                    signOutUser(
+                        credentialManager = credentialManager,
+                        scope = scope,
+                        onSignOutComplete = { currentUser = null }
+                    )
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedMasterCardShell(
+    currentUserId: String,
+    initialEmail: String,
+    initialDisplayName: String,
+    onSignOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val viewModel: MasterCardViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                MasterCardViewModel(
+                    repository = MasterCardRepository(db),
+                    currentUserId = currentUserId,
+                    initialEmail = initialEmail,
+                    initialDisplayName = initialDisplayName
+                )
+            }
+        }
+    )
+
+    val accountState by viewModel.accountState.collectAsStateWithLifecycle()
+    val creatorAccountsState by viewModel.creatorAccountsState.collectAsStateWithLifecycle()
+    val postsState by viewModel.postsState.collectAsStateWithLifecycle()
+    val channelsState by viewModel.channelsState.collectAsStateWithLifecycle()
+    val likedPostIdsState by viewModel.likedPostIdsState.collectAsStateWithLifecycle()
+    val subscribedChannelIdsState by viewModel.subscribedChannelIdsState.collectAsStateWithLifecycle()
+    val threadsState by viewModel.threadsState.collectAsStateWithLifecycle()
+    val notificationsState by viewModel.notificationsState.collectAsStateWithLifecycle()
+    val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+    val feedbackMessage by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(feedbackMessage) {
+        val msg = feedbackMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.clearFeedback()
+    }
+
+    val account = (accountState as? UiState.Success)?.data
+    val allPosts = (postsState as? UiState.Success)?.data.orEmpty()
+    val channels = (channelsState as? UiState.Success)?.data.orEmpty()
+    val likedIds = (likedPostIdsState as? UiState.Success)?.data.orEmpty()
+    val subscribedIds = (subscribedChannelIdsState as? UiState.Success)?.data.orEmpty()
+    val allNotifications = (notificationsState as? UiState.Success)?.data.orEmpty()
+    val unreadNotifCount = remember(allNotifications) { allNotifications.count { !it.read } }
+
+    var currentTab by remember { mutableStateOf(MasterCardTab.HOME) }
+    var createInitialMediaType by remember { mutableStateOf(MediaType.VIDEO) }
+    var isEditingAccount by remember { mutableStateOf(false) }
+    var isAddingNewAccount by remember { mutableStateOf(false) }
+    var openChannelId by remember { mutableStateOf<String?>(null) }
+    var showSwitchAccount by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showNotifications by remember { mutableStateOf(false) }
+    var commentsPost by remember { mutableStateOf<MediaPost?>(null) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        when {
+            accountState is UiState.Loading -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+            accountState is UiState.Error -> {
+                val errMsg = (accountState as UiState.Error).message
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = errMsg,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = onSignOut) {
+                        Text("Sign Out")
+                    }
+                }
+            }
+            isAddingNewAccount -> {
+                AccountSetupScreen(
+                    existingAccount = account,
+                    initialBio = "",
+                    defaultName = initialDisplayName,
+                    defaultEmail = initialEmail,
+                    isSaving = isSaving,
+                    isEditingExisting = false,
+                    isAddingNewAccount = true,
+                    onBack = { isAddingNewAccount = false },
+                    onSave = { fullName, email, handle, bio, preset, photoData, verified ->
+                        viewModel.saveAccountProfile(
+                            fullName = fullName,
+                            email = email,
+                            handle = handle,
+                            bio = bio,
+                            avatarPreset = preset,
+                            customPhotoData = photoData,
+                            verified = verified,
+                            isNewAccount = true,
+                            onComplete = {
+                                isAddingNewAccount = false
+                                showSwitchAccount = false
+                            }
+                        )
+                    }
+                )
+            }
+            account == null || !account.profileCompleted || isEditingAccount -> {
+                val isEditingExisting = account != null && account.profileCompleted
+                val currentBio = remember(channels, account) {
+                    channels.firstOrNull { it.id == account?.activeChannelId() }?.bio.orEmpty()
+                }
+                AccountSetupScreen(
+                    existingAccount = account,
+                    initialBio = currentBio,
+                    defaultName = initialDisplayName,
+                    defaultEmail = initialEmail,
+                    isSaving = isSaving,
+                    isEditingExisting = isEditingExisting,
+                    isAddingNewAccount = false,
+                    onBack = if (isEditingExisting) { { isEditingAccount = false } } else null,
+                    onSave = { fullName, email, handle, bio, preset, photoData, verified ->
+                        viewModel.saveAccountProfile(
+                            accountId = account?.activeAccountId ?: "primary",
+                            fullName = fullName,
+                            email = email,
+                            handle = handle,
+                            bio = bio,
+                            avatarPreset = preset,
+                            customPhotoData = photoData,
+                            verified = verified,
+                            isNewAccount = false,
+                            onComplete = { isEditingAccount = false }
+                        )
+                    }
+                )
+            }
+            showSettings -> {
+                SettingsScreen(
+                    account = account,
+                    onBack = { showSettings = false },
+                    onUpdateSettings = viewModel::updateNotificationSettings,
+                    onSendTestNotification = { viewModel.sendTestNotification(context, account) },
+                    onEditProfile = { isEditingAccount = true },
+                    onSignOut = onSignOut
+                )
+            }
+            showSwitchAccount -> {
+                SwitchAccountScreen(
+                    activeUserAccount = account,
+                    creatorAccountsState = creatorAccountsState,
+                    onBack = { showSwitchAccount = false },
+                    onSelectAccount = { target ->
+                        viewModel.switchAccount(target) {
+                            showSwitchAccount = false
+                        }
+                    },
+                    onAddAccountClicked = { isAddingNewAccount = true },
+                    onSignOutGoogleAccount = onSignOut
+                )
+            }
+            showNotifications -> {
+                NotificationsScreen(
+                    notificationsState = notificationsState,
+                    onBack = { showNotifications = false },
+                    onMarkAllRead = viewModel::markAllNotificationsRead,
+                    onTapNotification = { notif ->
+                        viewModel.markNotificationRead(notif.id)
+                        val linkedPost = notif.postId?.let { pid ->
+                            allPosts.firstOrNull { it.id == pid }
+                        }
+                        if (linkedPost != null) {
+                            commentsPost = linkedPost
+                        } else if (!notif.channelId.isNullOrBlank()) {
+                            showNotifications = false
+                            openChannelId = notif.channelId
+                        }
+                    },
+                    onDeleteNotification = viewModel::deleteNotification
+                )
+            }
+            openChannelId != null -> {
+                val targetChannelId = openChannelId.orEmpty()
+                val channelProfile = channels.firstOrNull { it.id == targetChannelId }
+                val channelPosts = remember(allPosts, targetChannelId) {
+                    allPosts.filter { it.channelId == targetChannelId }
+                }
+                val isOwner = channelProfile?.userId == currentUserId ||
+                    targetChannelId == account.activeChannelId()
+
+                ChannelScreen(
+                    channel = channelProfile,
+                    channelId = targetChannelId,
+                    channelPosts = channelPosts,
+                    likedPostIds = likedIds,
+                    isSubscribed = targetChannelId in subscribedIds,
+                    isOwner = isOwner,
+                    commentsFlow = viewModel.observeChannelComments(targetChannelId),
+                    onBack = { openChannelId = null },
+                    onEditChannel = { isEditingAccount = true },
+                    onToggleSubscribe = { ch ->
+                        viewModel.toggleSubscribeChannel(
+                            channelId = ch.id,
+                            channelName = ch.displayName,
+                            currentlySubscribed = ch.id in subscribedIds
+                        )
+                    },
+                    onToggleLike = { post ->
+                        viewModel.toggleLikePost(post.id, post.id in likedIds)
+                    },
+                    onOpenPostComments = { post -> commentsPost = post },
+                    onAddChannelComment = { ch, text ->
+                        viewModel.addChannelComment(context, account, ch, text)
+                    },
+                    onDeletePost = viewModel::deletePost
+                )
+            }
+            else -> {
+                if (currentTab != MasterCardTab.HOME) {
+                    BackHandler { currentTab = MasterCardTab.HOME }
+                }
+
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val useNavigationRail = maxWidth >= 600.dp
+
+                    Scaffold(
+                        contentWindowInsets = if (useNavigationRail) {
+                            WindowInsets.statusBars.union(WindowInsets.navigationBars)
+                        } else {
+                            WindowInsets.statusBars
+                        },
+                        bottomBar = {
+                            if (!useNavigationRail) {
+                                NavigationBar {
+                                    MasterCardTab.entries.forEach { tab ->
+                                        val selected = currentTab == tab
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { currentTab = tab },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = tab.label
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = tab.label,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            modifier = Modifier.testTag(tab.testTag)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    ) { innerPadding ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            if (useNavigationRail) {
+                                NavigationRail(
+                                    header = {
+                                        Spacer(Modifier.padding(top = 12.dp))
+                                        MasterCardCirclesMark(height = 24.dp)
+                                    }
+                                ) {
+                                    MasterCardTab.entries.forEach { tab ->
+                                        val selected = currentTab == tab
+                                        NavigationRailItem(
+                                            selected = selected,
+                                            onClick = { currentTab = tab },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = tab.label
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = tab.label,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            modifier = Modifier.testTag(tab.testTag)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(modifier = Modifier.weight(1f)) {
+                                when (currentTab) {
+                                    MasterCardTab.HOME -> HomeScreen(
+                                        account = account,
+                                        postsState = postsState,
+                                        likedPostIds = likedIds,
+                                        unreadNotifCount = unreadNotifCount,
+                                        currentUserId = currentUserId,
+                                        onOpenNotifications = { showNotifications = true },
+                                        onOpenChannel = { channelId -> openChannelId = channelId },
+                                        onOpenCreate = {
+                                            createInitialMediaType = MediaType.VIDEO
+                                            currentTab = MasterCardTab.CREATE
+                                        },
+                                        onToggleLike = { post ->
+                                            viewModel.toggleLikePost(post.id, post.id in likedIds)
+                                        },
+                                        onOpenComments = { post -> commentsPost = post },
+                                        onDeletePost = viewModel::deletePost
+                                    )
+                                    MasterCardTab.SHORTS -> ShortsScreen(
+                                        postsState = postsState,
+                                        likedPostIds = likedIds,
+                                        onOpenChannel = { channelId -> openChannelId = channelId },
+                                        onOpenCreateShort = {
+                                            createInitialMediaType = MediaType.SHORT
+                                            currentTab = MasterCardTab.CREATE
+                                        },
+                                        onToggleLike = { post ->
+                                            viewModel.toggleLikePost(post.id, post.id in likedIds)
+                                        },
+                                        onOpenComments = { post -> commentsPost = post }
+                                    )
+                                    MasterCardTab.CREATE -> CreateScreen(
+                                        account = account,
+                                        isSaving = isSaving,
+                                        initialMediaType = createInitialMediaType,
+                                        onPublish = { mediaType, title, caption, thumbData, localPath, durationSec, musicTrack ->
+                                            viewModel.publishMediaPost(
+                                                context = context,
+                                                account = account,
+                                                mediaType = mediaType,
+                                                title = title,
+                                                caption = caption,
+                                                thumbnailData = thumbData,
+                                                localMediaPath = localPath,
+                                                durationSeconds = durationSec,
+                                                musicTrack = musicTrack,
+                                                onComplete = { currentTab = MasterCardTab.HOME }
+                                            )
+                                        }
+                                    )
+                                    MasterCardTab.MESSAGES -> MessagesScreen(
+                                        threadsState = threadsState,
+                                        channels = channels,
+                                        observeMessages = viewModel::observeThreadMessages,
+                                        onStartThread = { name, handle, preset, verified, initialMsg, mediaType, mediaData, localPath, musicTrack, onCreated ->
+                                            viewModel.startThread(
+                                                account = account,
+                                                peerName = name,
+                                                peerHandle = handle,
+                                                peerAvatarPreset = preset,
+                                                peerVerified = verified,
+                                                initialMessage = initialMsg,
+                                                mediaType = mediaType,
+                                                mediaData = mediaData,
+                                                localMediaPath = localPath,
+                                                musicTrack = musicTrack,
+                                                onCreated = onCreated
+                                            )
+                                        },
+                                        onSendMessage = { threadId, text, mediaType, mediaData, localPath, musicTrack ->
+                                            viewModel.sendMessage(
+                                                account = account,
+                                                threadId = threadId,
+                                                text = text,
+                                                mediaType = mediaType,
+                                                mediaData = mediaData,
+                                                localMediaPath = localPath,
+                                                musicTrack = musicTrack
+                                            )
+                                        }
+                                    )
+                                    MasterCardTab.LIBRARY -> LibraryScreen(
+                                        account = account,
+                                        postsState = postsState,
+                                        likedPostIds = likedIds,
+                                        unreadNotifCount = unreadNotifCount,
+                                        currentUserId = currentUserId,
+                                        onOpenChannel = { channelId -> openChannelId = channelId },
+                                        onOpenSwitchAccount = { showSwitchAccount = true },
+                                        onOpenSettings = { showSettings = true },
+                                        onOpenNotifications = { showNotifications = true },
+                                        onToggleLike = { post ->
+                                            viewModel.toggleLikePost(post.id, post.id in likedIds)
+                                        },
+                                        onOpenComments = { post -> commentsPost = post },
+                                        onDeletePost = viewModel::deletePost
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .safeDrawingPadding()
+                .padding(bottom = 68.dp)
+        )
+    }
+
+    val activeCommentsPost = commentsPost
+    if (activeCommentsPost != null && account != null) {
+        PostCommentsBottomSheet(
+            post = activeCommentsPost,
+            commentsFlow = viewModel.observePostComments(activeCommentsPost.id),
+            onDismiss = { commentsPost = null },
+            onAddComment = { text ->
+                viewModel.addPostComment(context, account, activeCommentsPost, text)
+            }
+        )
+    }
+}

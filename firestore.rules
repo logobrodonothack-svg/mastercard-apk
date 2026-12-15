@@ -1,0 +1,445 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidAvatarPreset(preset) {
+      return preset in ['MASTERCARD_EMBLEM', 'OBSIDIAN_GOLD', 'VERMILION_PULSE', 'CUSTOM_PHOTO'];
+    }
+
+    function isValidMediaType(mediaType) {
+      return mediaType in ['VIDEO', 'SHORT', 'PHOTO'];
+    }
+
+    function isValidNotifType(notifType) {
+      return notifType in ['UPLOAD', 'COMMENT', 'ACCOUNT', 'SYSTEM'];
+    }
+
+    function isValidUserAccount(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             isValidId(data.activeAccountId) &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 60 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 40 &&
+             data.avatarPreset is string && isValidAvatarPreset(data.avatarPreset) &&
+             (!('customPhotoData' in data) || (data.customPhotoData is string && data.customPhotoData.size() <= 180000)) &&
+             data.verified is bool &&
+             data.pushNotificationsEnabled is bool &&
+             data.notificationSound is string && data.notificationSound.size() >= 1 && data.notificationSound.size() <= 80 &&
+             data.autoplayShorts is bool &&
+             data.profileCompleted is bool &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidCreatorAccount(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 60 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 40 &&
+             data.bio is string && data.bio.size() <= 240 &&
+             data.avatarPreset is string && isValidAvatarPreset(data.avatarPreset) &&
+             (!('customPhotoData' in data) || (data.customPhotoData is string && data.customPhotoData.size() <= 180000)) &&
+             data.verified is bool &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidChannel(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             isValidId(data.accountId) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 40 &&
+             data.bio is string && data.bio.size() <= 240 &&
+             data.avatarPreset is string && isValidAvatarPreset(data.avatarPreset) &&
+             (!('customPhotoData' in data) || (data.customPhotoData is string && data.customPhotoData.size() <= 180000)) &&
+             data.verified is bool &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidMediaPost(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             isValidId(data.channelId) &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
+             data.authorHandle is string && data.authorHandle.size() >= 2 && data.authorHandle.size() <= 40 &&
+             data.authorAvatarPreset is string && isValidAvatarPreset(data.authorAvatarPreset) &&
+             (!('authorCustomPhotoData' in data) || (data.authorCustomPhotoData is string && data.authorCustomPhotoData.size() <= 180000)) &&
+             data.authorVerified is bool &&
+             data.mediaType is string && isValidMediaType(data.mediaType) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.caption is string && data.caption.size() <= 400 &&
+             (!('thumbnailData' in data) || (data.thumbnailData is string && data.thumbnailData.size() <= 220000)) &&
+             (!('localMediaPath' in data) || (data.localMediaPath is string && data.localMediaPath.size() <= 500)) &&
+             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 3600 &&
+             (!('musicId' in data) || (data.musicId is string && data.musicId.size() <= 80)) &&
+             (!('musicTitle' in data) || (data.musicTitle is string && data.musicTitle.size() <= 120)) &&
+             (!('musicArtist' in data) || (data.musicArtist is string && data.musicArtist.size() <= 120)) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidComment(data, expectedTargetId) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.targetId is string && data.targetId == expectedTargetId &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
+             data.authorHandle is string && data.authorHandle.size() >= 2 && data.authorHandle.size() <= 40 &&
+             data.authorAvatarPreset is string && isValidAvatarPreset(data.authorAvatarPreset) &&
+             (!('authorCustomPhotoData' in data) || (data.authorCustomPhotoData is string && data.authorCustomPhotoData.size() <= 180000)) &&
+             data.authorVerified is bool &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 300 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidThread(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.peerName is string && data.peerName.size() >= 1 && data.peerName.size() <= 60 &&
+             data.peerHandle is string && data.peerHandle.size() >= 2 && data.peerHandle.size() <= 40 &&
+             data.peerAvatarPreset is string && isValidAvatarPreset(data.peerAvatarPreset) &&
+             data.peerVerified is bool &&
+             data.lastMessage is string && data.lastMessage.size() <= 300 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, expectedThreadId) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.threadId is string && data.threadId == expectedThreadId &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+             data.text is string && data.text.size() <= 500 &&
+             (data.text.size() >= 1 || 'mediaData' in data || 'musicTitle' in data) &&
+             (!('mediaType' in data) || (data.mediaType is string && isValidMediaType(data.mediaType))) &&
+             (!('mediaData' in data) || (data.mediaData is string && data.mediaData.size() <= 220000)) &&
+             (!('localMediaPath' in data) || (data.localMediaPath is string && data.localMediaPath.size() <= 500)) &&
+             (!('musicId' in data) || (data.musicId is string && data.musicId.size() <= 80)) &&
+             (!('musicTitle' in data) || (data.musicTitle is string && data.musicTitle.size() <= 120)) &&
+             (!('musicArtist' in data) || (data.musicArtist is string && data.musicArtist.size() <= 120)) &&
+             data.outgoing is bool &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 240 &&
+             data.notifType is string && isValidNotifType(data.notifType) &&
+             (!('channelId' in data) || isValidId(data.channelId)) &&
+             (!('postId' in data) || isValidId(data.postId)) &&
+             data.read is bool &&
+             data.soundName is string && data.soundName.size() >= 1 && data.soundName.size() <= 80 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    // --- User Private Collections ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) && isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'activeAccountId', 'fullName', 'email', 'handle',
+                         'avatarPreset', 'verified', 'pushNotificationsEnabled',
+                         'notificationSound', 'autoplayShorts', 'profileCompleted',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'activeAccountId', 'fullName', 'email', 'handle',
+                         'avatarPreset', 'customPhotoData', 'verified',
+                         'pushNotificationsEnabled', 'notificationSound', 'autoplayShorts',
+                         'profileCompleted', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserAccount(incoming());
+
+      allow update: if isOwner(userId) && isValidId(userId) &&
+                       isValidUserAccount(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'activeAccountId', 'fullName', 'email', 'handle',
+                         'avatarPreset', 'customPhotoData', 'verified',
+                         'pushNotificationsEnabled', 'notificationSound', 'autoplayShorts',
+                         'profileCompleted', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Switchable Creator Accounts
+      match /accounts/{accountId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(accountId);
+
+        allow create: if isOwner(userId) && isValidId(accountId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'fullName', 'email', 'handle', 'bio',
+                           'avatarPreset', 'verified', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'fullName', 'email', 'handle', 'bio',
+                           'avatarPreset', 'customPhotoData', 'verified', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidCreatorAccount(incoming());
+
+        allow update: if isOwner(userId) && isValidId(accountId) &&
+                         isValidCreatorAccount(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'fullName', 'email', 'handle', 'bio',
+                           'avatarPreset', 'customPhotoData', 'verified', 'updatedAt'
+                         ]);
+      }
+
+      // Liked Posts
+      match /likedPosts/{postId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(postId);
+        allow create: if isOwner(userId) && isValidId(postId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().postId == postId &&
+                         incoming().keys().hasAll(['userId', 'postId', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'postId', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      }
+
+      // Channel Subscriptions
+      match /subscriptions/{channelId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(channelId);
+        allow create: if isOwner(userId) && isValidId(channelId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().channelId == channelId &&
+                         incoming().channelName is string && incoming().channelName.size() >= 1 && incoming().channelName.size() <= 60 &&
+                         incoming().keys().hasAll(['userId', 'channelId', 'channelName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'channelId', 'channelName', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      }
+
+      // Message Threads & Messages
+      match /threads/{threadId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(threadId);
+        allow create: if isOwner(userId) && isValidId(threadId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'peerName', 'peerHandle', 'peerAvatarPreset',
+                           'peerVerified', 'lastMessage', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'peerName', 'peerHandle', 'peerAvatarPreset',
+                           'peerVerified', 'lastMessage', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidThread(incoming());
+
+        allow update: if isOwner(userId) && isValidId(threadId) &&
+                         isValidThread(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'updatedAt']);
+
+        match /messages/{messageId} {
+          allow list: if isOwner(userId);
+          allow get, delete: if isOwner(userId) && isValidId(threadId) && isValidId(messageId);
+          allow create: if isOwner(userId) && isValidId(threadId) && isValidId(messageId) &&
+                           incoming().userId == request.auth.uid &&
+                           incoming().keys().hasAll([
+                             'userId', 'threadId', 'senderName', 'text',
+                             'outgoing', 'createdAt', 'updatedAt'
+                           ]) &&
+                           incoming().keys().hasOnly([
+                             'userId', 'threadId', 'senderName', 'text',
+                             'mediaType', 'mediaData', 'localMediaPath',
+                             'musicId', 'musicTitle', 'musicArtist',
+                             'outgoing', 'createdAt', 'updatedAt'
+                           ]) &&
+                           incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                           isValidChatMessage(incoming(), threadId);
+        }
+      }
+
+      // Notifications
+      match /notifications/{notifId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(notifId);
+        allow create: if isOwner(userId) && isValidId(notifId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'body', 'notifType',
+                           'read', 'soundName', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'body', 'notifType',
+                           'channelId', 'postId', 'read', 'soundName',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidNotification(incoming());
+
+        allow update: if isOwner(userId) && isValidId(notifId) &&
+                         isValidNotification(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
+      }
+    }
+
+    // --- Public Community Channels (Zero PII) ---
+    match /channels/{channelId} {
+      allow list: if isSignedIn();
+      allow get: if isSignedIn() && isValidId(channelId);
+      allow create: if isSignedIn() && isValidId(channelId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'accountId', 'displayName', 'handle',
+                         'bio', 'avatarPreset', 'verified', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'accountId', 'displayName', 'handle',
+                         'bio', 'avatarPreset', 'customPhotoData', 'verified',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidChannel(incoming());
+
+      allow update: if isSignedIn() && isValidId(channelId) &&
+                       isValidChannel(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().accountId == existing().accountId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'handle', 'bio', 'avatarPreset',
+                         'customPhotoData', 'verified', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(channelId) && existing().userId == request.auth.uid;
+
+      match /comments/{commentId} {
+        allow list: if isSignedIn();
+        allow get: if isSignedIn() && isValidId(channelId) && isValidId(commentId);
+        allow create: if isSignedIn() && isValidId(channelId) && isValidId(commentId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'targetId', 'authorName', 'authorHandle',
+                           'authorAvatarPreset', 'authorVerified', 'text',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'targetId', 'authorName', 'authorHandle',
+                           'authorAvatarPreset', 'authorCustomPhotoData', 'authorVerified',
+                           'text', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidComment(incoming(), channelId);
+
+        allow delete: if isSignedIn() && isValidId(channelId) && isValidId(commentId) &&
+                         existing().userId == request.auth.uid;
+      }
+    }
+
+    // --- Public Media Posts (Videos, Shorts, Photos) & Comments ---
+    match /posts/{postId} {
+      allow list: if isSignedIn();
+      allow get: if isSignedIn() && isValidId(postId);
+      allow create: if isSignedIn() && isValidId(postId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'channelId', 'authorName', 'authorHandle',
+                         'authorAvatarPreset', 'authorVerified', 'mediaType',
+                         'title', 'caption', 'durationSeconds', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'channelId', 'authorName', 'authorHandle',
+                         'authorAvatarPreset', 'authorCustomPhotoData', 'authorVerified',
+                         'mediaType', 'title', 'caption', 'thumbnailData',
+                         'localMediaPath', 'durationSeconds',
+                         'musicId', 'musicTitle', 'musicArtist',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidMediaPost(incoming());
+
+      allow update: if isSignedIn() && isValidId(postId) &&
+                       isValidMediaPost(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().channelId == existing().channelId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'caption', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(postId) && existing().userId == request.auth.uid;
+
+      match /comments/{commentId} {
+        allow list: if isSignedIn();
+        allow get: if isSignedIn() && isValidId(postId) && isValidId(commentId);
+        allow create: if isSignedIn() && isValidId(postId) && isValidId(commentId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'targetId', 'authorName', 'authorHandle',
+                           'authorAvatarPreset', 'authorVerified', 'text',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'targetId', 'authorName', 'authorHandle',
+                           'authorAvatarPreset', 'authorCustomPhotoData', 'authorVerified',
+                           'text', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidComment(incoming(), postId);
+
+        allow delete: if isSignedIn() && isValidId(postId) && isValidId(commentId) &&
+                         existing().userId == request.auth.uid;
+      }
+    }
+  }
+}

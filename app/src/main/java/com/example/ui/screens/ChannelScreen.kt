@@ -1,0 +1,366 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.AvatarPreset
+import com.example.data.model.ChannelProfile
+import com.example.data.model.CommentItem
+import com.example.data.model.MediaPost
+import com.example.data.model.MediaType
+import com.example.data.model.UiState
+import com.example.ui.components.AddCommentBar
+import com.example.ui.components.CommentRow
+import com.example.ui.components.MasterCardProfileAvatar
+import com.example.ui.components.VerifiedBadge
+import com.example.ui.theme.MasterCardAmber
+import com.example.ui.theme.MasterCardRed
+import com.example.ui.theme.ObsidianBlack
+import kotlinx.coroutines.flow.Flow
+
+private enum class ChannelTab(val label: String) {
+    HOME("Home"),
+    VIDEOS("Videos"),
+    PHOTOS("Photos"),
+    COMMENTS("Comments")
+}
+
+@Composable
+fun ChannelScreen(
+    channel: ChannelProfile?,
+    channelId: String,
+    channelPosts: List<MediaPost>,
+    likedPostIds: Set<String>,
+    isSubscribed: Boolean,
+    isOwner: Boolean,
+    commentsFlow: Flow<UiState<List<CommentItem>>>,
+    onBack: () -> Unit,
+    onEditChannel: () -> Unit,
+    onToggleSubscribe: (ChannelProfile) -> Unit,
+    onToggleLike: (MediaPost) -> Unit,
+    onOpenPostComments: (MediaPost) -> Unit,
+    onAddChannelComment: (ChannelProfile, String) -> Unit,
+    onDeletePost: (String) -> Unit
+) {
+    BackHandler(onBack = onBack)
+
+    var selectedTabIndex by remember { mutableIntStateOf(0) }
+    val commentsState by commentsFlow.collectAsStateWithLifecycle(initialValue = UiState.Loading)
+
+    val resolvedChannel = channel ?: ChannelProfile(
+        id = channelId,
+        displayName = "MasterCard Creator",
+        handle = "@mastercard",
+        bio = "Videos, Shorts & Photos on MasterCard",
+        avatarPreset = AvatarPreset.MASTERCARD_EMBLEM.name,
+        verified = true
+    )
+
+    val videosAndShorts = remember(channelPosts) {
+        channelPosts.filter { it.resolvedMediaType() != MediaType.PHOTO }
+    }
+    val photos = remember(channelPosts) {
+        channelPosts.filter { it.resolvedMediaType() == MediaType.PHOTO }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .safeDrawingPadding(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Channel Banner & Top Bar
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(128.dp)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(ObsidianBlack, MasterCardRed.copy(alpha = 0.78f), MasterCardAmber.copy(alpha = 0.7f))
+                            )
+                        )
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .testTag("channel_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+
+            // Channel Identity + Subscribe / Edit
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        MasterCardProfileAvatar(
+                            avatarPreset = resolvedChannel.resolvedPreset(),
+                            customPhotoData = resolvedChannel.customPhotoData,
+                            verified = resolvedChannel.verified,
+                            size = 84.dp
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = resolvedChannel.displayName,
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (resolvedChannel.verified) {
+                                    Spacer(Modifier.width(6.dp))
+                                    VerifiedBadge(size = 18.dp)
+                                }
+                            }
+                            Text(
+                                text = "${resolvedChannel.handle} • ${videosAndShorts.size} videos • ${photos.size} photos",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (resolvedChannel.bio.isNotBlank()) {
+                        Text(
+                            text = resolvedChannel.bio,
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { onToggleSubscribe(resolvedChannel) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isSubscribed) MaterialTheme.colorScheme.surfaceVariant else MasterCardRed,
+                                contentColor = if (isSubscribed) MaterialTheme.colorScheme.onSurfaceVariant else Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("channel_subscribe_button")
+                        ) {
+                            Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isSubscribed) "Subscribed" else "Subscribe")
+                        }
+
+                        if (isOwner) {
+                            OutlinedButton(
+                                onClick = onEditChannel,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.testTag("channel_edit_button")
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Edit")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4 Channel Tabs: Home | Videos | Photos | Comments
+            item {
+                TabRow(selectedTabIndex = selectedTabIndex) {
+                    ChannelTab.entries.forEachIndexed { idx, tab ->
+                        Tab(
+                            selected = selectedTabIndex == idx,
+                            onClick = { selectedTabIndex = idx },
+                            text = { Text(tab.label) },
+                            modifier = Modifier.testTag("channel_tab_${tab.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            when (ChannelTab.entries[selectedTabIndex]) {
+                ChannelTab.HOME -> {
+                    if (channelPosts.isEmpty()) {
+                        item {
+                            ChannelEmptyCard("No uploads on this channel yet.")
+                        }
+                    } else {
+                        items(channelPosts, key = { "ch_home_${it.id}" }) { post ->
+                            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                FeedPostCard(
+                                    post = post,
+                                    isLiked = post.id in likedPostIds,
+                                    isOwner = isOwner,
+                                    onOpenChannel = {},
+                                    onToggleLike = { onToggleLike(post) },
+                                    onOpenComments = { onOpenPostComments(post) },
+                                    onDelete = { onDeletePost(post.id) }
+                                )
+                            }
+                        }
+                    }
+                }
+                ChannelTab.VIDEOS -> {
+                    if (videosAndShorts.isEmpty()) {
+                        item { ChannelEmptyCard("No videos or shorts uploaded yet.") }
+                    } else {
+                        items(videosAndShorts, key = { "ch_vid_${it.id}" }) { post ->
+                            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                FeedPostCard(
+                                    post = post,
+                                    isLiked = post.id in likedPostIds,
+                                    isOwner = isOwner,
+                                    onOpenChannel = {},
+                                    onToggleLike = { onToggleLike(post) },
+                                    onOpenComments = { onOpenPostComments(post) },
+                                    onDelete = { onDeletePost(post.id) }
+                                )
+                            }
+                        }
+                    }
+                }
+                ChannelTab.PHOTOS -> {
+                    if (photos.isEmpty()) {
+                        item { ChannelEmptyCard("No photos uploaded yet.") }
+                    } else {
+                        items(photos, key = { "ch_photo_${it.id}" }) { post ->
+                            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                FeedPostCard(
+                                    post = post,
+                                    isLiked = post.id in likedPostIds,
+                                    isOwner = isOwner,
+                                    onOpenChannel = {},
+                                    onToggleLike = { onToggleLike(post) },
+                                    onOpenComments = { onOpenPostComments(post) },
+                                    onDelete = { onDeletePost(post.id) }
+                                )
+                            }
+                        }
+                    }
+                }
+                ChannelTab.COMMENTS -> {
+                    item {
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            AddCommentBar(
+                                placeholder = "Add a comment to ${resolvedChannel.displayName}...",
+                                onSubmit = { text -> onAddChannelComment(resolvedChannel, text) }
+                            )
+                        }
+                    }
+                    when (val state = commentsState) {
+                        is UiState.Loading -> item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator()
+                            }
+                        }
+                        is UiState.Error -> item {
+                            Text(
+                                text = state.message,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
+                        is UiState.Success -> {
+                            if (state.data.isEmpty()) {
+                                item { ChannelEmptyCard("No channel comments yet. Add one above!") }
+                            } else {
+                                items(state.data, key = { it.id }) { comment ->
+                                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                        CommentRow(comment = comment)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(Modifier.height(20.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun ChannelEmptyCard(message: String) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(20.dp)
+        )
+    }
+}

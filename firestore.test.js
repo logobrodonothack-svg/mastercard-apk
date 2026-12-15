@@ -1,0 +1,287 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "alice_uid_123";
+const BOB_UID = "bob_uid_456";
+
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+function validUserPayload(uid, ts) {
+  return {
+    userId: uid,
+    activeAccountId: "primary",
+    fullName: "Alice Creator",
+    email: "alice@example.com",
+    handle: "@alice",
+    avatarPreset: "MASTERCARD_EMBLEM",
+    verified: true,
+    pushNotificationsEnabled: true,
+    notificationSound: "Carol of the Bells (Instrumental)",
+    autoplayShorts: true,
+    profileCompleted: true,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
+function validCreatorAccount(uid, ts) {
+  return {
+    userId: uid,
+    fullName: "Alice Studio",
+    email: "studio@example.com",
+    handle: "@alicestudio",
+    bio: "Creating Shorts and Photos",
+    avatarPreset: "OBSIDIAN_GOLD",
+    verified: true,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
+function validPostPayload(uid, channelId, mediaType, ts) {
+  return {
+    userId: uid,
+    channelId,
+    authorName: "Alice Creator",
+    authorHandle: "@alice",
+    authorAvatarPreset: "MASTERCARD_EMBLEM",
+    authorVerified: true,
+    mediaType,
+    title: "Evening City Walk",
+    caption: "Shot on mobile",
+    durationSeconds: mediaType === "PHOTO" ? 0 : 18,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
+test("Unauthenticated users cannot read or write any collection", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const ts = new Date(Date.now() - 1000);
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("posts").get());
+  await assertFails(unauthDb.collection("channels").get());
+  await assertFails(
+    unauthDb.collection("posts").doc("post_1").set(validPostPayload(ALICE_UID, "ch_1", "PHOTO", ts))
+  );
+});
+
+test("User private data (accounts, notifications, threads) enforces owner-only isolation", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID, ts)));
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("accounts").doc("alt_1").set(validCreatorAccount(ALICE_UID, ts))
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("n_1").set({
+      userId: ALICE_UID,
+      title: "New Comment",
+      body: "Someone commented on your Short",
+      notifType: "COMMENT",
+      read: false,
+      soundName: "Carol of the Bells (Instrumental)",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("threads").doc("t_1").set({
+      userId: ALICE_UID,
+      peerName: "MasterCard Support",
+      peerHandle: "@mastercard",
+      peerAvatarPreset: "MASTERCARD_EMBLEM",
+      peerVerified: true,
+      lastMessage: "Welcome!",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob cannot read or mutate Alice's private user, accounts, notifications, or threads
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("accounts").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("notifications").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("threads").get());
+});
+
+test("Posts and comments allow authenticated reading and owner-scoped mutations", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_1").set(validPostPayload(ALICE_UID, "ch_alice", "VIDEO", ts))
+  );
+  await assertSucceeds(bobDb.collection("posts").get());
+  // Bob cannot edit or delete Alice's post
+  await assertFails(
+    bobDb.collection("posts").doc("post_1").update({ title: "Hacked", updatedAt: new Date(Date.now() - 500) })
+  );
+  await assertFails(bobDb.collection("posts").doc("post_1").delete());
+
+  // Bob CAN add a comment with his own userId on Alice's post, and Alice cannot spoof Bob's userId
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_1").collection("comments").doc("c_1").set({
+      userId: BOB_UID,
+      targetId: "post_1",
+      authorName: "Bob",
+      authorHandle: "@bob",
+      authorAvatarPreset: "VERMILION_PULSE",
+      authorVerified: true,
+      text: "Awesome video!",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("posts").doc("post_1").collection("comments").doc("c_2").set({
+      userId: BOB_UID,
+      targetId: "post_1",
+      authorName: "Spoof",
+      authorHandle: "@spoof",
+      authorAvatarPreset: "MASTERCARD_EMBLEM",
+      authorVerified: false,
+      text: "Spoofed",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+
+test("Channel profile and channel comments enforce ownership and schema bounds", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("channels").doc("ch_alice").set({
+      userId: ALICE_UID,
+      accountId: "primary",
+      displayName: "Alice Official",
+      handle: "@alice",
+      bio: "Videos & Photos",
+      avatarPreset: "MASTERCARD_EMBLEM",
+      verified: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("channels").doc("ch_alice").collection("comments").doc("cc_1").set({
+      userId: BOB_UID,
+      targetId: "ch_alice",
+      authorName: "Bob",
+      authorHandle: "@bob",
+      authorAvatarPreset: "OBSIDIAN_GOLD",
+      authorVerified: true,
+      text: "Love this channel!",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertFails(bobDb.collection("channels").doc("ch_alice").delete());
+});
+
+test("Posts with music and Messages with music or caption media pass rules and isolate ownership", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("short_apt").set({
+      ...validPostPayload(ALICE_UID, "ch_alice", "SHORT", ts),
+      musicId: "apt_rose_bruno",
+      musicTitle: "APT.",
+      musicArtist: "ROSÉ & Bruno Mars",
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("threads").doc("t_music").set({
+      userId: ALICE_UID,
+      peerName: "ROSÉ & Bruno Studio",
+      peerHandle: "@aptstudio",
+      peerAvatarPreset: "MASTERCARD_EMBLEM",
+      peerVerified: true,
+      lastMessage: "🎵 ROSÉ & Bruno Mars - APT.",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("threads").doc("t_music")
+      .collection("messages").doc("m_music").set({
+        userId: ALICE_UID,
+        threadId: "t_music",
+        senderName: "Alice Creator",
+        text: "Check out this track!",
+        musicId: "apt_rose_bruno",
+        musicTitle: "APT.",
+        musicArtist: "ROSÉ & Bruno Mars",
+        outgoing: true,
+        createdAt: ts,
+        updatedAt: ts,
+      })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("threads").doc("t_music")
+      .collection("messages").doc("m_media").set({
+        userId: ALICE_UID,
+        threadId: "t_music",
+        senderName: "Alice Creator",
+        text: "Behind the scenes caption",
+        mediaType: "PHOTO",
+        mediaData: "data:image/jpeg;base64,/9j/4AAQ",
+        outgoing: true,
+        createdAt: ts,
+        updatedAt: ts,
+      })
+  );
+
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("threads").doc("t_music")
+      .collection("messages").doc("m_music").get()
+  );
+});
+

@@ -1,0 +1,203 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "MasterCard User Account & Settings",
+      "description": "Private user settings, active account pointer, notification preferences, and profile picture configuration.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "activeAccountId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "handle": { "type": "string" },
+        "avatarPreset": { "type": "string", "enum": ["MASTERCARD_EMBLEM", "OBSIDIAN_GOLD", "VERMILION_PULSE", "CUSTOM_PHOTO"] },
+        "customPhotoData": { "type": "string" },
+        "verified": { "type": "boolean" },
+        "pushNotificationsEnabled": { "type": "boolean" },
+        "notificationSound": { "type": "string" },
+        "autoplayShorts": { "type": "boolean" },
+        "profileCompleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "activeAccountId", "fullName", "email", "handle",
+        "avatarPreset", "verified", "pushNotificationsEnabled",
+        "notificationSound", "autoplayShorts", "profileCompleted",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "CreatorAccount": {
+      "title": "Switchable Creator Account",
+      "description": "An account profile owned by the user for Switch Account / Other Accounts / Add Account.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "handle": { "type": "string" },
+        "bio": { "type": "string" },
+        "avatarPreset": { "type": "string", "enum": ["MASTERCARD_EMBLEM", "OBSIDIAN_GOLD", "VERMILION_PULSE", "CUSTOM_PHOTO"] },
+        "customPhotoData": { "type": "string" },
+        "verified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fullName", "email", "handle", "bio", "avatarPreset", "verified", "createdAt", "updatedAt"]
+    },
+    "ChannelProfile": {
+      "title": "Public Channel Profile",
+      "description": "Public channel metadata displayed on Channel Page (no PII).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "accountId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "handle": { "type": "string" },
+        "bio": { "type": "string" },
+        "avatarPreset": { "type": "string" },
+        "customPhotoData": { "type": "string" },
+        "verified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "accountId", "displayName", "handle", "bio", "avatarPreset", "verified", "createdAt", "updatedAt"]
+    },
+    "MediaPost": {
+      "title": "Uploaded Video, Short, or Photo",
+      "description": "Creator post displayed on Home, Shorts, and Channel tabs.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "channelId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorHandle": { "type": "string" },
+        "authorAvatarPreset": { "type": "string" },
+        "authorCustomPhotoData": { "type": "string" },
+        "authorVerified": { "type": "boolean" },
+        "mediaType": { "type": "string", "enum": ["VIDEO", "SHORT", "PHOTO"] },
+        "title": { "type": "string" },
+        "caption": { "type": "string" },
+        "thumbnailData": { "type": "string" },
+        "localMediaPath": { "type": "string" },
+        "durationSeconds": { "type": "integer" },
+        "musicId": { "type": "string" },
+        "musicTitle": { "type": "string" },
+        "musicArtist": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "channelId", "authorName", "authorHandle",
+        "authorAvatarPreset", "authorVerified", "mediaType",
+        "title", "caption", "durationSeconds", "createdAt", "updatedAt"
+      ]
+    },
+    "CommentItem": {
+      "title": "Post or Channel Comment",
+      "description": "User comment on a video, photo, short, or channel wall.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "targetId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorHandle": { "type": "string" },
+        "authorAvatarPreset": { "type": "string" },
+        "authorCustomPhotoData": { "type": "string" },
+        "authorVerified": { "type": "boolean" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "targetId", "authorName", "authorHandle", "authorAvatarPreset", "authorVerified", "text", "createdAt", "updatedAt"]
+    },
+    "LikedPost": {
+      "title": "Liked Post Marker",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "postId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "postId", "createdAt", "updatedAt"]
+    },
+    "Subscription": {
+      "title": "Channel Subscription",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "channelId": { "type": "string" },
+        "channelName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "channelId", "channelName", "createdAt", "updatedAt"]
+    },
+    "MessageThread": {
+      "title": "Direct Message Thread",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "peerName": { "type": "string" },
+        "peerHandle": { "type": "string" },
+        "peerAvatarPreset": { "type": "string" },
+        "peerVerified": { "type": "boolean" },
+        "lastMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "peerName", "peerHandle", "peerAvatarPreset", "peerVerified", "lastMessage", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "Thread Message",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "threadId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "mediaType": { "type": "string" },
+        "mediaData": { "type": "string" },
+        "localMediaPath": { "type": "string" },
+        "musicId": { "type": "string" },
+        "musicTitle": { "type": "string" },
+        "musicArtist": { "type": "string" },
+        "outgoing": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "threadId", "senderName", "text", "outgoing", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "In-App Notification",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "notifType": { "type": "string", "enum": ["UPLOAD", "COMMENT", "ACCOUNT", "SYSTEM"] },
+        "channelId": { "type": "string" },
+        "postId": { "type": "string" },
+        "read": { "type": "boolean" },
+        "soundName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "body", "notifType", "read", "soundName", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserAccount" }, "description": "User settings and primary account state" },
+    "/users/{userId}/accounts/{accountId}": { "schema": { "$ref": "#/entities/CreatorAccount" }, "description": "Switchable accounts owned by userId" },
+    "/users/{userId}/likedPosts/{postId}": { "schema": { "$ref": "#/entities/LikedPost" }, "description": "Posts liked by userId" },
+    "/users/{userId}/subscriptions/{channelId}": { "schema": { "$ref": "#/entities/Subscription" }, "description": "Channels subscribed by userId" },
+    "/users/{userId}/threads/{threadId}": { "schema": { "$ref": "#/entities/MessageThread" }, "description": "Direct message threads" },
+    "/users/{userId}/threads/{threadId}/messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Messages in a thread" },
+    "/users/{userId}/notifications/{notifId}": { "schema": { "$ref": "#/entities/AppNotification" }, "description": "Notifications list for userId" },
+    "/channels/{channelId}": { "schema": { "$ref": "#/entities/ChannelProfile" }, "description": "Public creator channel profiles" },
+    "/channels/{channelId}/comments/{commentId}": { "schema": { "$ref": "#/entities/CommentItem" }, "description": "Channel wall comments" },
+    "/posts/{postId}": { "schema": { "$ref": "#/entities/MediaPost" }, "description": "Public Videos, Shorts, and Photos" },
+    "/posts/{postId}/comments/{commentId}": { "schema": { "$ref": "#/entities/CommentItem" }, "description": "Comments on a specific post" }
+  }
+}
