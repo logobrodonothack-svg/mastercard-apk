@@ -11,6 +11,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,38 +28,33 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddComment
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,32 +72,29 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.audio.MusicTrackPlayer
 import com.example.data.model.AvatarPreset
 import com.example.data.model.ChannelProfile
 import com.example.data.model.ChatMessage
 import com.example.data.model.MediaType
 import com.example.data.model.MessageThread
+import com.example.data.model.MusicCatalog
 import com.example.data.model.MusicTrack
 import com.example.data.model.UiState
+import com.example.ui.components.CameraCaptureMode
+import com.example.ui.components.CameraCaptureStudioDialog
 import com.example.ui.components.MasterCardProfileAvatar
 import com.example.ui.components.MusicPickerBottomSheet
 import com.example.ui.components.MusicTrackBadge
 import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.MasterCardAmber
 import com.example.ui.theme.MasterCardRed
-import com.example.util.CameraTarget
 import com.example.util.PhotoUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
-
-private data class PendingMediaDraft(
-    val mediaType: MediaType,
-    val thumbnailData: String?,
-    val localMediaPath: String?
-)
 
 @Composable
 fun MessagesScreen(
@@ -129,8 +122,63 @@ fun MessagesScreen(
         musicTrack: MusicTrack?
     ) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var activeThread by remember { mutableStateOf<MessageThread?>(null) }
     var showNewChatSheet by remember { mutableStateOf(false) }
+    var newChatInitialMusic by remember { mutableStateOf<MusicTrack?>(null) }
+    var newChatOpenMedia by remember { mutableStateOf(false) }
+
+    // Shared media/music state for NewMessageSheet so it survives CameraX / Gallery launches cleanly
+    var draftMusic by remember { mutableStateOf<MusicTrack?>(null) }
+    var draftMedia by remember { mutableStateOf<PendingMediaDraft?>(null) }
+    var isProcessingNewMedia by remember { mutableStateOf(false) }
+    var showNewMusicSheet by remember { mutableStateOf(false) }
+    var showNewMediaSheet by remember { mutableStateOf(false) }
+    var newCameraStudioMode by remember { mutableStateOf<CameraCaptureMode?>(null) }
+
+    val handleNewPhoto: (Uri) -> Unit = { uri ->
+        isProcessingNewMedia = true
+        scope.launch {
+            PhotoUtils.encodeFeedPhotoToDataUri(context, uri)?.let { encoded ->
+                draftMedia = PendingMediaDraft(MediaType.PHOTO, encoded, null)
+            }
+            isProcessingNewMedia = false
+        }
+    }
+    val handleNewVideo: (Uri) -> Unit = { uri ->
+        isProcessingNewMedia = true
+        scope.launch {
+            val processed = PhotoUtils.processVideoUri(context, uri)
+            draftMedia = PendingMediaDraft(
+                mediaType = MediaType.SHORT,
+                thumbnailData = processed.thumbnailDataUri,
+                localMediaPath = processed.localVideoPath
+            )
+            isProcessingNewMedia = false
+        }
+    }
+
+    val pickNewPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri -> if (uri != null) handleNewPhoto(uri) }
+    )
+    val pickNewVideoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri -> if (uri != null) handleNewVideo(uri) }
+    )
+
+    val openNewChatWith = { presetMusic: MusicTrack?, promptMedia: Boolean ->
+        draftMusic = presetMusic
+        draftMedia = null
+        newChatInitialMusic = presetMusic
+        newChatOpenMedia = promptMedia
+        showNewChatSheet = true
+        if (promptMedia) {
+            showNewMediaSheet = true
+        }
+    }
 
     val openThread = activeThread
     if (openThread != null) {
@@ -161,14 +209,14 @@ fun MessagesScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Messages", style = MaterialTheme.typography.headlineMedium)
                             Text(
-                                text = "Send music, captioned photos/videos & chats",
+                                text = "Add Music or Caption Media and tap Send",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Spacer(Modifier.width(8.dp))
                         Button(
-                            onClick = { showNewChatSheet = true },
+                            onClick = { openNewChatWith(null, false) },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MasterCardRed,
                                 contentColor = Color.White
@@ -179,6 +227,49 @@ fun MessagesScreen(
                             Icon(Icons.Filled.AddComment, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("New Chat")
+                        }
+                    }
+                }
+
+                // Prominent Messages Page Quick Actions: Add Music -> Send | Add Caption Media -> Send
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { openNewChatWith(MusicCatalog.featuredAptTrack, false) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("messages_home_add_music_send")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MusicNote,
+                                contentDescription = null,
+                                tint = MasterCardAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Add Music • Send", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = { openNewChatWith(null, true) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("messages_home_add_media_send")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PhotoLibrary,
+                                contentDescription = null,
+                                tint = MasterCardRed,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Caption Media • Send", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -223,20 +314,20 @@ fun MessagesScreen(
                                         Text("No Messages Yet", style = MaterialTheme.typography.titleLarge)
                                         Spacer(Modifier.height(6.dp))
                                         Text(
-                                            text = "Start a chat to send Music (ROSÉ Bruno Mars - APT.) or Media with a Caption.",
+                                            text = "Send ROSÉ Bruno Mars - APT or a Photo/Video with a Caption in one tap.",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Spacer(Modifier.height(16.dp))
                                         Button(
-                                            onClick = { showNewChatSheet = true },
+                                            onClick = { openNewChatWith(MusicCatalog.featuredAptTrack, false) },
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = MasterCardRed,
                                                 contentColor = Color.White
                                             ),
                                             shape = RoundedCornerShape(14.dp)
                                         ) {
-                                            Text("Start a Message")
+                                            Text("Send Music or Media")
                                         }
                                     }
                                 }
@@ -258,26 +349,89 @@ fun MessagesScreen(
     if (showNewChatSheet) {
         NewMessageSheet(
             channels = channels,
-            onDismiss = { showNewChatSheet = false },
-            onStart = { name, handle, preset, verified, text, mediaType, mediaData, localPath, musicTrack ->
+            initialMusic = newChatInitialMusic,
+            openMediaPickerImmediately = newChatOpenMedia,
+            pendingMedia = draftMedia,
+            isProcessingMedia = isProcessingNewMedia,
+            selectedMusic = draftMusic,
+            onMusicChanged = { draftMusic = it },
+            onClearMedia = { draftMedia = null },
+            onRequestMusicPicker = { showNewMusicSheet = true },
+            onRequestMediaPicker = { showNewMediaSheet = true },
+            onDismiss = {
+                MusicTrackPlayer.stop()
+                showNewChatSheet = false
+            },
+            onStart = { name, handle, preset, verified, text ->
+                val media = draftMedia
+                val music = draftMusic
                 onStartThread(
                     name, handle, preset, verified,
-                    text, mediaType, mediaData, localPath, musicTrack
+                    text, media?.mediaType, media?.thumbnailData, media?.localMediaPath, music
                 ) { newId ->
                     showNewChatSheet = false
+                    draftMedia = null
+                    draftMusic = null
                     val created = (threadsState as? UiState.Success)?.data?.firstOrNull { it.id == newId }
-                    if (created != null) {
-                        activeThread = created
-                    } else {
-                        activeThread = MessageThread(
-                            id = newId,
-                            peerName = name,
-                            peerHandle = handle,
-                            peerAvatarPreset = preset.name,
-                            peerVerified = verified
-                        )
-                    }
+                    activeThread = created ?: MessageThread(
+                        id = newId,
+                        peerName = name,
+                        peerHandle = handle,
+                        peerAvatarPreset = preset.name,
+                        peerVerified = verified
+                    )
                 }
+            }
+        )
+    }
+
+    if (showNewMusicSheet) {
+        MusicPickerBottomSheet(
+            selectedTrack = draftMusic,
+            onDismiss = { showNewMusicSheet = false },
+            onSelectTrack = { track ->
+                draftMusic = track
+                showNewMusicSheet = false
+            }
+        )
+    }
+
+    if (showNewMediaSheet) {
+        MediaSourcePickerSheet(
+            onDismiss = { showNewMediaSheet = false },
+            onPickPhoto = {
+                showNewMediaSheet = false
+                pickNewPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onPickVideo = {
+                showNewMediaSheet = false
+                pickNewVideoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+            },
+            onCameraPhoto = {
+                showNewMediaSheet = false
+                newCameraStudioMode = CameraCaptureMode.PHOTO
+            },
+            onCameraVideo = {
+                showNewMediaSheet = false
+                newCameraStudioMode = CameraCaptureMode.SHORT_VIDEO
+            }
+        )
+    }
+
+    val studioMode = newCameraStudioMode
+    if (studioMode != null) {
+        CameraCaptureStudioDialog(
+            initialMode = studioMode,
+            selectedMusic = draftMusic,
+            onMusicChanged = { draftMusic = it },
+            onDismiss = { newCameraStudioMode = null },
+            onPhotoCaptured = { uri ->
+                newCameraStudioMode = null
+                handleNewPhoto(uri)
+            },
+            onVideoCaptured = { uri ->
+                newCameraStudioMode = null
+                handleNewVideo(uri)
             }
         )
     }
@@ -362,6 +516,7 @@ private fun ThreadConversationView(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val messagesState by messagesFlow.collectAsStateWithLifecycle(initialValue = UiState.Loading)
+    val listState = rememberLazyListState()
 
     var draft by remember { mutableStateOf("") }
     var pendingMusic by remember { mutableStateOf<MusicTrack?>(null) }
@@ -369,14 +524,19 @@ private fun ThreadConversationView(
     var isProcessingMedia by remember { mutableStateOf(false) }
     var showMusicSheet by remember { mutableStateOf(false) }
     var showMediaSheet by remember { mutableStateOf(false) }
-    var pendingCameraPhoto by remember { mutableStateOf<CameraTarget?>(null) }
-    var pendingCameraVideo by remember { mutableStateOf<CameraTarget?>(null) }
+    var cameraStudioMode by remember { mutableStateOf<CameraCaptureMode?>(null) }
+
+    LaunchedEffect((messagesState as? UiState.Success)?.data?.size) {
+        val count = (messagesState as? UiState.Success)?.data?.size ?: 0
+        if (count > 0) {
+            listState.animateScrollToItem(count - 1)
+        }
+    }
 
     val handlePhoto: (Uri) -> Unit = { uri ->
         isProcessingMedia = true
         scope.launch {
-            val encoded = PhotoUtils.encodeFeedPhotoToDataUri(context, uri)
-            if (encoded != null) {
+            PhotoUtils.encodeFeedPhotoToDataUri(context, uri)?.let { encoded ->
                 pendingMedia = PendingMediaDraft(MediaType.PHOTO, encoded, null)
             }
             isProcessingMedia = false
@@ -387,7 +547,7 @@ private fun ThreadConversationView(
         scope.launch {
             val processed = PhotoUtils.processVideoUri(context, uri)
             pendingMedia = PendingMediaDraft(
-                mediaType = MediaType.VIDEO,
+                mediaType = MediaType.SHORT,
                 thumbnailData = processed.thumbnailDataUri,
                 localMediaPath = processed.localVideoPath
             )
@@ -402,22 +562,6 @@ private fun ThreadConversationView(
     val pickVideoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
         onResult = { uri -> if (uri != null) handleVideo(uri) }
-    )
-    val takePhotoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture(),
-        onResult = { ok ->
-            val target = pendingCameraPhoto
-            pendingCameraPhoto = null
-            if (ok && target != null) handlePhoto(target.uri)
-        }
-    )
-    val captureVideoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CaptureVideo(),
-        onResult = { ok ->
-            val target = pendingCameraVideo
-            pendingCameraVideo = null
-            if (ok && target != null) handleVideo(target.uri)
-        }
     )
 
     val canSend = !isProcessingMedia &&
@@ -471,6 +615,7 @@ private fun ThreadConversationView(
                 )
                 is UiState.Success -> {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -484,117 +629,49 @@ private fun ThreadConversationView(
 
         Spacer(Modifier.height(8.dp))
 
-        // Pending Music / Media Attachment Preview with Caption Hint
-        if (isProcessingMedia || pendingMusic != null || pendingMedia != null) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (isProcessingMedia) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Preparing media...", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    pendingMedia?.let { media ->
-                        val bmp = remember(media.thumbnailData) {
-                            PhotoUtils.decodeDataUriToBitmap(media.thumbnailData)?.asImageBitmap()
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.Black),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (bmp != null) {
-                                    Image(
-                                        bitmap = bmp,
-                                        contentDescription = "Media Attachment",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
-                                    Icon(Icons.Filled.Videocam, contentDescription = null, tint = Color.White)
-                                }
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${media.mediaType.displayName} attached",
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                                Text(
-                                    text = "Type a caption below and tap Send",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(onClick = { pendingMedia = null }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Remove Media")
-                            }
-                        }
-                    }
-                    pendingMusic?.let { track ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            MusicTrackBadge(
-                                musicId = track.id,
-                                musicLabel = track.displayLabel,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            IconButton(onClick = { pendingMusic = null }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Remove Music")
-                            }
-                        }
-                    }
-                }
+        PendingAttachmentsPreview(
+            isProcessingMedia = isProcessingMedia,
+            pendingMedia = pendingMedia,
+            pendingMusic = pendingMusic,
+            onClearMedia = { pendingMedia = null },
+            onClearMusic = {
+                MusicTrackPlayer.stop()
+                pendingMusic = null
             }
-        }
+        )
 
-        // Composer Quick Actions: Add Music | Add Media
+        // Quick Actions: 1-tap ROSÉ Bruno Mars - APT | Add Music | Add Caption Media
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             AssistChip(
                 onClick = { showMusicSheet = true },
                 leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.MusicNote,
-                        contentDescription = null,
-                        tint = MasterCardAmber,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Icon(Icons.Filled.MusicNote, contentDescription = null, tint = MasterCardAmber, modifier = Modifier.size(16.dp))
                 },
                 label = { Text("Add Music") },
                 modifier = Modifier.testTag("messages_add_music_button")
             )
             AssistChip(
+                onClick = {
+                    val apt = MusicCatalog.featuredAptTrack
+                    val next = if (pendingMusic?.id == apt.id) null else apt
+                    pendingMusic = next
+                    if (next != null) MusicTrackPlayer.play(next.id, scope) else MusicTrackPlayer.stop()
+                },
+                leadingIcon = {
+                    Icon(Icons.Filled.MusicNote, contentDescription = null, tint = MasterCardAmber, modifier = Modifier.size(16.dp))
+                },
+                label = { Text("ROSÉ Bruno Mars - APT") },
+                modifier = Modifier.testTag("messages_apt_music_chip")
+            )
+            AssistChip(
                 onClick = { showMediaSheet = true },
                 leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.PhotoLibrary,
-                        contentDescription = null,
-                        tint = MasterCardRed,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = MasterCardRed, modifier = Modifier.size(16.dp))
                 },
                 label = { Text("Add Caption Media") },
                 modifier = Modifier.testTag("messages_add_media_button")
@@ -624,35 +701,42 @@ private fun ThreadConversationView(
                     .weight(1f)
                     .testTag("messages_caption_input")
             )
-            Surface(
-                color = if (canSend) MasterCardRed else MaterialTheme.colorScheme.surfaceVariant,
-                shape = CircleShape,
-                modifier = Modifier.size(48.dp)
+            Button(
+                onClick = {
+                    if (canSend) {
+                        MusicTrackPlayer.stop()
+                        onSend(
+                            draft.trim(),
+                            pendingMedia?.mediaType,
+                            pendingMedia?.thumbnailData,
+                            pendingMedia?.localMediaPath,
+                            pendingMusic
+                        )
+                        draft = ""
+                        pendingMedia = null
+                        pendingMusic = null
+                    }
+                },
+                enabled = canSend,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MasterCardRed,
+                    contentColor = Color.White,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                ),
+                shape = RoundedCornerShape(24.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("messages_send_button")
             ) {
-                IconButton(
-                    onClick = {
-                        if (canSend) {
-                            onSend(
-                                draft.trim(),
-                                pendingMedia?.mediaType,
-                                pendingMedia?.thumbnailData,
-                                pendingMedia?.localMediaPath,
-                                pendingMusic
-                            )
-                            draft = ""
-                            pendingMedia = null
-                            pendingMusic = null
-                        }
-                    },
-                    enabled = canSend,
-                    modifier = Modifier.testTag("messages_send_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Send Message",
-                        tint = if (canSend) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    contentDescription = "Send",
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text("Send")
             }
         }
     }
@@ -681,15 +765,29 @@ private fun ThreadConversationView(
             },
             onCameraPhoto = {
                 showMediaSheet = false
-                val target = PhotoUtils.createCameraPhotoTarget(context)
-                pendingCameraPhoto = target
-                takePhotoLauncher.launch(target.uri)
+                cameraStudioMode = CameraCaptureMode.PHOTO
             },
             onCameraVideo = {
                 showMediaSheet = false
-                val target = PhotoUtils.createCameraVideoTarget(context)
-                pendingCameraVideo = target
-                captureVideoLauncher.launch(target.uri)
+                cameraStudioMode = CameraCaptureMode.SHORT_VIDEO
+            }
+        )
+    }
+
+    val studioMode = cameraStudioMode
+    if (studioMode != null) {
+        CameraCaptureStudioDialog(
+            initialMode = studioMode,
+            selectedMusic = pendingMusic,
+            onMusicChanged = { pendingMusic = it },
+            onDismiss = { cameraStudioMode = null },
+            onPhotoCaptured = { uri ->
+                cameraStudioMode = null
+                handlePhoto(uri)
+            },
+            onVideoCaptured = { uri ->
+                cameraStudioMode = null
+                handleVideo(uri)
             }
         )
     }
@@ -786,301 +884,5 @@ private fun ChatMessageBubble(msg: ChatMessage) {
                 }
             }
         }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun MediaSourcePickerSheet(
-    onDismiss: () -> Unit,
-    onPickPhoto: () -> Unit,
-    onPickVideo: () -> Unit,
-    onCameraPhoto: () -> Unit,
-    onCameraVideo: () -> Unit
-) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text("Attach Media", style = MaterialTheme.typography.headlineMedium)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onPickPhoto,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).height(50.dp)
-                ) {
-                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Pick Photo")
-                }
-                OutlinedButton(
-                    onClick = onPickVideo,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).height(50.dp)
-                ) {
-                    Icon(Icons.Filled.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Pick Video")
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onCameraPhoto,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).height(50.dp)
-                ) {
-                    Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Camera Photo")
-                }
-                OutlinedButton(
-                    onClick = onCameraVideo,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).height(50.dp)
-                ) {
-                    Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Camera Video")
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun NewMessageSheet(
-    channels: List<ChannelProfile>,
-    onDismiss: () -> Unit,
-    onStart: (
-        peerName: String,
-        peerHandle: String,
-        peerAvatarPreset: AvatarPreset,
-        peerVerified: Boolean,
-        initialMessage: String,
-        mediaType: MediaType?,
-        mediaData: String?,
-        localMediaPath: String?,
-        musicTrack: MusicTrack?
-    ) -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    var recipientName by remember { mutableStateOf("MasterCard Official") }
-    var recipientHandle by remember { mutableStateOf("@mastercard") }
-    var message by remember { mutableStateOf("") }
-    var selectedMusic by remember { mutableStateOf<MusicTrack?>(null) }
-    var pendingMedia by remember { mutableStateOf<PendingMediaDraft?>(null) }
-    var showMusicSheet by remember { mutableStateOf(false) }
-    var showMediaSheet by remember { mutableStateOf(false) }
-    var pendingCameraPhoto by remember { mutableStateOf<CameraTarget?>(null) }
-    var pendingCameraVideo by remember { mutableStateOf<CameraTarget?>(null) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-
-    val handlePhoto: (Uri) -> Unit = { uri ->
-        scope.launch {
-            PhotoUtils.encodeFeedPhotoToDataUri(context, uri)?.let { encoded ->
-                pendingMedia = PendingMediaDraft(MediaType.PHOTO, encoded, null)
-            }
-        }
-    }
-    val handleVideo: (Uri) -> Unit = { uri ->
-        scope.launch {
-            val processed = PhotoUtils.processVideoUri(context, uri)
-            pendingMedia = PendingMediaDraft(MediaType.VIDEO, processed.thumbnailDataUri, processed.localVideoPath)
-        }
-    }
-
-    val pickPhotoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-        onResult = { uri -> if (uri != null) handlePhoto(uri) }
-    )
-    val pickVideoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-        onResult = { uri -> if (uri != null) handleVideo(uri) }
-    )
-    val takePhotoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture(),
-        onResult = { ok ->
-            val target = pendingCameraPhoto
-            pendingCameraPhoto = null
-            if (ok && target != null) handlePhoto(target.uri)
-        }
-    )
-    val captureVideoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CaptureVideo(),
-        onResult = { ok ->
-            val target = pendingCameraVideo
-            pendingCameraVideo = null
-            if (ok && target != null) handleVideo(target.uri)
-        }
-    )
-
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text("New Direct Message", style = MaterialTheme.typography.headlineMedium)
-
-            if (channels.isNotEmpty()) {
-                Text(
-                    text = "Quick Select Channel",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                channels.take(3).forEach { ch ->
-                    Surface(
-                        onClick = {
-                            recipientName = ch.displayName
-                            recipientHandle = ch.handle
-                        },
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            MasterCardProfileAvatar(
-                                avatarPreset = ch.resolvedPreset(),
-                                customPhotoData = ch.customPhotoData,
-                                verified = ch.verified,
-                                size = 32.dp,
-                                showWordmarkInEmblem = false
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text("${ch.displayName} (${ch.handle})", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = recipientName,
-                onValueChange = { recipientName = it.take(60) },
-                label = { Text("Recipient Name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = recipientHandle,
-                onValueChange = { recipientHandle = it.take(40) },
-                label = { Text("Recipient Handle") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AssistChip(
-                    onClick = { showMusicSheet = true },
-                    leadingIcon = { Icon(Icons.Filled.MusicNote, contentDescription = null, tint = MasterCardAmber, modifier = Modifier.size(16.dp)) },
-                    label = { Text(selectedMusic?.displayLabel ?: "Add Music") }
-                )
-                AssistChip(
-                    onClick = { showMediaSheet = true },
-                    leadingIcon = { Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = MasterCardRed, modifier = Modifier.size(16.dp)) },
-                    label = { Text(if (pendingMedia != null) "${pendingMedia?.mediaType?.displayName} Ready" else "Add Media") }
-                )
-            }
-
-            OutlinedTextField(
-                value = message,
-                onValueChange = { message = it.take(500) },
-                label = { Text(if (pendingMedia != null) "Caption" else "Message / Caption") },
-                maxLines = 3,
-                modifier = Modifier.fillMaxWidth()
-            )
-            if (errorMsg != null) {
-                Text(errorMsg.orEmpty(), color = MaterialTheme.colorScheme.error)
-            }
-            Button(
-                onClick = {
-                    when {
-                        recipientName.isBlank() -> errorMsg = "Enter recipient name."
-                        recipientHandle.length < 2 -> errorMsg = "Enter recipient handle."
-                        message.isBlank() && selectedMusic == null && pendingMedia == null ->
-                            errorMsg = "Write a message, add music, or attach media."
-                        else -> {
-                            errorMsg = null
-                            onStart(
-                                recipientName,
-                                recipientHandle,
-                                AvatarPreset.MASTERCARD_EMBLEM,
-                                true,
-                                message,
-                                pendingMedia?.mediaType,
-                                pendingMedia?.thumbnailData,
-                                pendingMedia?.localMediaPath,
-                                selectedMusic
-                            )
-                        }
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MasterCardRed,
-                    contentColor = Color.White
-                ),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-            ) {
-                Text("Send Message")
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-    }
-
-    if (showMusicSheet) {
-        MusicPickerBottomSheet(
-            selectedTrack = selectedMusic,
-            onDismiss = { showMusicSheet = false },
-            onSelectTrack = { track ->
-                selectedMusic = track
-                showMusicSheet = false
-            }
-        )
-    }
-
-    if (showMediaSheet) {
-        MediaSourcePickerSheet(
-            onDismiss = { showMediaSheet = false },
-            onPickPhoto = {
-                showMediaSheet = false
-                pickPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            },
-            onPickVideo = {
-                showMediaSheet = false
-                pickVideoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-            },
-            onCameraPhoto = {
-                showMediaSheet = false
-                val target = PhotoUtils.createCameraPhotoTarget(context)
-                pendingCameraPhoto = target
-                takePhotoLauncher.launch(target.uri)
-            },
-            onCameraVideo = {
-                showMediaSheet = false
-                val target = PhotoUtils.createCameraVideoTarget(context)
-                pendingCameraVideo = target
-                captureVideoLauncher.launch(target.uri)
-            }
-        )
     }
 }

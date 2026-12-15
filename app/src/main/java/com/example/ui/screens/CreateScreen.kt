@@ -65,12 +65,13 @@ import com.example.data.model.MediaType
 import com.example.data.model.MusicCatalog
 import com.example.data.model.MusicTrack
 import com.example.data.model.UserAccount
+import com.example.ui.components.CameraCaptureMode
+import com.example.ui.components.CameraCaptureStudioDialog
 import com.example.ui.components.MusicPickerBottomSheet
 import com.example.ui.components.MusicTrackBadge
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.MasterCardAmber
 import com.example.ui.theme.MasterCardRed
-import com.example.util.CameraTarget
 import com.example.util.PhotoUtils
 import kotlinx.coroutines.launch
 
@@ -78,7 +79,7 @@ import kotlinx.coroutines.launch
 fun CreateScreen(
     account: UserAccount?,
     isSaving: Boolean,
-    initialMediaType: MediaType = MediaType.VIDEO,
+    initialMediaType: MediaType = MediaType.SHORT,
     onPublish: (
         mediaType: MediaType,
         title: String,
@@ -98,10 +99,9 @@ fun CreateScreen(
     var thumbnailData by remember { mutableStateOf<String?>(null) }
     var localVideoPath by remember { mutableStateOf<String?>(null) }
     var durationSeconds by remember { mutableLongStateOf(0L) }
-    var selectedMusic by remember { mutableStateOf<MusicTrack?>(null) }
+    var selectedMusic by remember { mutableStateOf<MusicTrack?>(MusicCatalog.featuredAptTrack) }
     var showMusicSheet by remember { mutableStateOf(false) }
-    var pendingCameraPhotoTarget by remember { mutableStateOf<CameraTarget?>(null) }
-    var pendingCameraVideoTarget by remember { mutableStateOf<CameraTarget?>(null) }
+    var activeCameraMode by remember { mutableStateOf<CameraCaptureMode?>(null) }
     var isProcessingMedia by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -147,31 +147,6 @@ fun CreateScreen(
         onResult = { uri -> if (uri != null) handleVideoUri(uri) }
     )
 
-    val cameraPhotoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture(),
-        onResult = { success ->
-            val target = pendingCameraPhotoTarget
-            pendingCameraPhotoTarget = null
-            if (success && target != null) {
-                handlePhotoUri(target.uri)
-            }
-        }
-    )
-
-    val cameraVideoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CaptureVideo(),
-        onResult = { success ->
-            val target = pendingCameraVideoTarget
-            pendingCameraVideoTarget = null
-            if (success && target != null) {
-                if (selectedType != MediaType.VIDEO) {
-                    selectedType = MediaType.SHORT
-                }
-                handleVideoUri(target.uri)
-            }
-        }
-    )
-
     val previewBitmap = remember(thumbnailData) {
         PhotoUtils.decodeDataUriToBitmap(thumbnailData)?.asImageBitmap()
     }
@@ -187,11 +162,11 @@ fun CreateScreen(
             item {
                 Column {
                     Text(
-                        text = "Create & Upload",
+                        text = if (selectedType == MediaType.SHORT) "Upload Short" else "Create & Upload",
                         style = MaterialTheme.typography.headlineMedium
                     )
                     Text(
-                        text = "Upload Shorts, Videos, or Photos with Camera & Music to ${account?.fullName ?: "your channel"}",
+                        text = "Camera + Add Music (ROSÉ Bruno Mars - APT) for ${account?.fullName ?: "your channel"}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -200,7 +175,7 @@ fun CreateScreen(
 
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MediaType.entries.forEach { type ->
+                    listOf(MediaType.SHORT, MediaType.VIDEO, MediaType.PHOTO).forEach { type ->
                         FilterChip(
                             selected = selectedType == type,
                             onClick = {
@@ -210,14 +185,22 @@ fun CreateScreen(
                                     durationSeconds = 0L
                                 }
                             },
-                            label = { Text(type.displayName) },
+                            label = {
+                                Text(
+                                    when (type) {
+                                        MediaType.SHORT -> "Upload Short"
+                                        MediaType.VIDEO -> "Video"
+                                        MediaType.PHOTO -> "Photo"
+                                    }
+                                )
+                            },
                             modifier = Modifier.testTag("create_type_${type.name.lowercase()}")
                         )
                     }
                 }
             }
 
-            // Camera Capture Row: Camera Video (Shorts) & Camera Photo
+            // Camera Studio Row: Camera Short & Camera Photo
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -228,9 +211,7 @@ fun CreateScreen(
                             if (selectedType == MediaType.PHOTO) {
                                 selectedType = MediaType.SHORT
                             }
-                            val target = PhotoUtils.createCameraVideoTarget(context)
-                            pendingCameraVideoTarget = target
-                            cameraVideoLauncher.launch(target.uri)
+                            activeCameraMode = CameraCaptureMode.SHORT_VIDEO
                         },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MasterCardRed,
@@ -248,11 +229,7 @@ fun CreateScreen(
                     }
 
                     OutlinedButton(
-                        onClick = {
-                            val target = PhotoUtils.createCameraPhotoTarget(context)
-                            pendingCameraPhotoTarget = target
-                            cameraPhotoLauncher.launch(target.uri)
-                        },
+                        onClick = { activeCameraMode = CameraCaptureMode.PHOTO },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -308,7 +285,7 @@ fun CreateScreen(
                 }
             }
 
-            // Add Music Section (Featuring ROSÉ Bruno Mars - APT.)
+            // Add Music Section (Default/Featured: ROSÉ Bruno Mars - APT)
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -340,7 +317,7 @@ fun CreateScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.testTag("create_add_music_button")
                             ) {
-                                Text(if (selectedMusic == null) "Browse Music" else "Change")
+                                Text(if (selectedMusic == null) "Add Music" else "Switch Track")
                             }
                         }
 
@@ -371,7 +348,7 @@ fun CreateScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 },
-                                label = { Text("Quick Add: ${MusicCatalog.featuredAptTrack.displayLabel}") },
+                                label = { Text("Add: ${MusicCatalog.featuredAptTrack.displayLabel}") },
                                 modifier = Modifier.testTag("create_quick_add_apt_chip")
                             )
                         }
@@ -429,7 +406,7 @@ fun CreateScreen(
                                     )
                                     Spacer(Modifier.height(8.dp))
                                     Text(
-                                        text = "Use Camera or Pick Video / Photo above",
+                                        text = "Open Camera or Pick Video / Photo above",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -498,7 +475,7 @@ fun CreateScreen(
                             thumbnailData = null
                             localVideoPath = null
                             durationSeconds = 0L
-                            selectedMusic = null
+                            selectedMusic = MusicCatalog.featuredAptTrack
                         }
                     },
                     enabled = !isSaving && !isProcessingMedia,
@@ -538,6 +515,27 @@ fun CreateScreen(
             onSelectTrack = { track ->
                 selectedMusic = track
                 showMusicSheet = false
+            }
+        )
+    }
+
+    val camMode = activeCameraMode
+    if (camMode != null) {
+        CameraCaptureStudioDialog(
+            initialMode = camMode,
+            selectedMusic = selectedMusic,
+            onMusicChanged = { selectedMusic = it },
+            onDismiss = { activeCameraMode = null },
+            onPhotoCaptured = { uri ->
+                activeCameraMode = null
+                handlePhotoUri(uri)
+            },
+            onVideoCaptured = { uri ->
+                activeCameraMode = null
+                if (selectedType != MediaType.VIDEO) {
+                    selectedType = MediaType.SHORT
+                }
+                handleVideoUri(uri)
             }
         )
     }

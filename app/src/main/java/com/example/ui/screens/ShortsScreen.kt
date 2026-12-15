@@ -112,7 +112,7 @@ fun ShortsScreen(
                         ) {
                             Icon(Icons.Filled.AddCircle, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Create a Short")
+                            Text("Upload Short • Camera")
                         }
                     }
                 } else {
@@ -227,7 +227,7 @@ fun ShortsScreen(
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = "Camera / Music",
+                                        text = "Upload Short • Camera",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = Color.White
                                     )

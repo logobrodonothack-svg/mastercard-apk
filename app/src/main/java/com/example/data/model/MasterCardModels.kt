@@ -122,9 +122,9 @@ object MusicCatalog {
     val tracks: List<MusicTrack> = listOf(
         MusicTrack(
             id = "apt_rose_bruno",
-            title = "APT.",
-            artist = "ROSÉ & Bruno Mars",
-            displayLabel = "ROSÉ Bruno Mars - APT.",
+            title = "APT",
+            artist = "ROSÉ Bruno Mars",
+            displayLabel = "ROSÉ Bruno Mars - APT",
             durationLabel = "2:50"
         ),
         MusicTrack(
@@ -181,6 +181,7 @@ data class MediaPost(
     fun resolvedMediaType(): MediaType = MediaType.fromRaw(mediaType)
     fun resolvedAuthorPreset(): AvatarPreset = AvatarPreset.fromRaw(authorAvatarPreset)
     fun formattedMusic(): String? = when {
+        musicId == "apt_rose_bruno" -> "ROSÉ Bruno Mars - APT"
         !musicArtist.isNullOrBlank() && !musicTitle.isNullOrBlank() -> "$musicArtist - $musicTitle"
         !musicTitle.isNullOrBlank() -> musicTitle
         else -> null
@@ -241,6 +242,7 @@ data class ChatMessage(
 ) {
     fun resolvedMediaType(): MediaType? = mediaType?.let { MediaType.fromRaw(it) }
     fun formattedMusic(): String? = when {
+        musicId == "apt_rose_bruno" -> "ROSÉ Bruno Mars - APT"
         !musicArtist.isNullOrBlank() && !musicTitle.isNullOrBlank() -> "$musicArtist - $musicTitle"
         !musicTitle.isNullOrBlank() -> musicTitle
         else -> null

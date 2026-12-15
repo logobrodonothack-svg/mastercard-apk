@@ -225,7 +225,7 @@ private fun AuthenticatedMasterCardShell(
     val unreadNotifCount = remember(allNotifications) { allNotifications.count { !it.read } }
 
     var currentTab by remember { mutableStateOf(MasterCardTab.HOME) }
-    var createInitialMediaType by remember { mutableStateOf(MediaType.VIDEO) }
+    var createInitialMediaType by remember { mutableStateOf(MediaType.SHORT) }
     var isEditingAccount by remember { mutableStateOf(false) }
     var isAddingNewAccount by remember { mutableStateOf(false) }
     var openChannelId by remember { mutableStateOf<String?>(null) }
