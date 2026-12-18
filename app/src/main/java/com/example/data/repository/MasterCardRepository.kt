@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.os.Build
 import com.example.R
 import com.example.data.firestore.OperationType
 import com.example.data.firestore.handleFirestoreError
@@ -11,15 +12,22 @@ import com.example.data.model.ChatMessage
 import com.example.data.model.CommentItem
 import com.example.data.model.ConnectedSocialAccount
 import com.example.data.model.CreatorAccount
+import com.example.data.model.DeviceSession
+import com.example.data.model.DeviceStatus
 import com.example.data.model.MediaPost
 import com.example.data.model.MediaType
 import com.example.data.model.MessageThread
 import com.example.data.model.MusicTrack
 import com.example.data.model.NotifType
 import com.example.data.model.NotificationSoundOption
+import com.example.data.model.SearchHistoryItem
+import com.example.data.model.SearchMode
 import com.example.data.model.SocialPlatform
 import com.example.data.model.UploadedMusicTrack
 import com.example.data.model.UserAccount
+import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -320,6 +328,7 @@ class MasterCardRepository(
         bio: String,
         avatarPreset: AvatarPreset,
         customPhotoData: String?,
+        coverImageData: String? = null,
         verified: Boolean
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
@@ -334,6 +343,9 @@ class MasterCardRepository(
             require(cleanHandle.length in 2..40) { "Handle must be 2-40 characters." }
             if (customPhotoData != null) {
                 require(customPhotoData.length <= 180_000) { "Selected photo is too large." }
+            }
+            if (coverImageData != null) {
+                require(coverImageData.length <= 220_000) { "Selected cover image is too large." }
             }
 
             val userRef = db.collection("users").document(uid)
@@ -356,6 +368,7 @@ class MasterCardRepository(
                     "handle" to cleanHandle,
                     "avatarPreset" to avatarPreset.name,
                     "customPhotoData" to customPhotoData,
+                    "coverImageData" to coverImageData,
                     "verified" to verified,
                     "pushNotificationsEnabled" to true,
                     "notificationSound" to NotificationSoundOption.CAROL_OF_THE_BELLS.label,
@@ -367,17 +380,26 @@ class MasterCardRepository(
                 batch.set(userRef, userCreate)
             } else {
                 docPath = userRef.path
-                val userUpdate = mutableMapOf<String, Any?>(
+                val userUpdate = mutableMapOf<String, Any>(
                     "activeAccountId" to accountId,
                     "fullName" to cleanName,
                     "email" to cleanEmail,
                     "handle" to cleanHandle,
                     "avatarPreset" to avatarPreset.name,
-                    "customPhotoData" to customPhotoData,
                     "verified" to verified,
                     "profileCompleted" to true,
                     "updatedAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null }
+                )
+                if (customPhotoData != null) {
+                    userUpdate["customPhotoData"] = customPhotoData
+                } else if (userSnap.contains("customPhotoData")) {
+                    userUpdate["customPhotoData"] = FieldValue.delete()
+                }
+                if (coverImageData != null) {
+                    userUpdate["coverImageData"] = coverImageData
+                } else if (userSnap.contains("coverImageData")) {
+                    userUpdate["coverImageData"] = FieldValue.delete()
+                }
                 batch.update(userRef, userUpdate)
             }
 
@@ -390,22 +412,32 @@ class MasterCardRepository(
                     "bio" to cleanBio,
                     "avatarPreset" to avatarPreset.name,
                     "customPhotoData" to customPhotoData,
+                    "coverImageData" to coverImageData,
                     "verified" to verified,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
                 batch.set(subAccountRef, accCreate)
             } else {
-                val accUpdate = mutableMapOf<String, Any?>(
+                val accUpdate = mutableMapOf<String, Any>(
                     "fullName" to cleanName,
                     "email" to cleanEmail,
                     "handle" to cleanHandle,
                     "bio" to cleanBio,
                     "avatarPreset" to avatarPreset.name,
-                    "customPhotoData" to customPhotoData,
                     "verified" to verified,
                     "updatedAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null }
+                )
+                if (customPhotoData != null) {
+                    accUpdate["customPhotoData"] = customPhotoData
+                } else if (subSnap.contains("customPhotoData")) {
+                    accUpdate["customPhotoData"] = FieldValue.delete()
+                }
+                if (coverImageData != null) {
+                    accUpdate["coverImageData"] = coverImageData
+                } else if (subSnap.contains("coverImageData")) {
+                    accUpdate["coverImageData"] = FieldValue.delete()
+                }
                 batch.update(subAccountRef, accUpdate)
             }
 
@@ -418,21 +450,31 @@ class MasterCardRepository(
                     "bio" to cleanBio,
                     "avatarPreset" to avatarPreset.name,
                     "customPhotoData" to customPhotoData,
+                    "coverImageData" to coverImageData,
                     "verified" to verified,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
                 batch.set(channelRef, chCreate)
             } else {
-                val chUpdate = mutableMapOf<String, Any?>(
+                val chUpdate = mutableMapOf<String, Any>(
                     "displayName" to cleanName,
                     "handle" to cleanHandle,
                     "bio" to cleanBio,
                     "avatarPreset" to avatarPreset.name,
-                    "customPhotoData" to customPhotoData,
                     "verified" to verified,
                     "updatedAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null }
+                )
+                if (customPhotoData != null) {
+                    chUpdate["customPhotoData"] = customPhotoData
+                } else if (channelSnap.contains("customPhotoData")) {
+                    chUpdate["customPhotoData"] = FieldValue.delete()
+                }
+                if (coverImageData != null) {
+                    chUpdate["coverImageData"] = coverImageData
+                } else if (channelSnap.contains("coverImageData")) {
+                    chUpdate["coverImageData"] = FieldValue.delete()
+                }
                 batch.update(channelRef, chUpdate)
             }
 
@@ -453,6 +495,7 @@ class MasterCardRepository(
         bio: String,
         avatarPreset: AvatarPreset,
         customPhotoData: String?,
+        coverImageData: String? = null,
         verified: Boolean
     ): Result<String> {
         val accountId = "acc_${System.currentTimeMillis()}"
@@ -464,6 +507,7 @@ class MasterCardRepository(
             bio = bio,
             avatarPreset = avatarPreset,
             customPhotoData = customPhotoData,
+            coverImageData = coverImageData,
             verified = verified
         )
         return res.map { accountId }
@@ -478,6 +522,7 @@ class MasterCardRepository(
             bio = account.bio,
             avatarPreset = account.resolvedPreset(),
             customPhotoData = account.customPhotoData,
+            coverImageData = account.coverImageData,
             verified = account.verified
         )
     }
@@ -1174,6 +1219,380 @@ class MasterCardRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
+        }
+    }
+
+    fun observeSearchHistory(userId: String): Flow<List<SearchHistoryItem>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        val path = "users/$uid/searchHistory"
+        emitAll(
+            db.collection("users").document(uid).collection("searchHistory")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        SearchHistoryItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    handleStreamError(error, uid, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    private fun deterministicSearchHistoryId(query: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(query.trim().lowercase().toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }.take(32)
+        return "q_$hex"
+    }
+
+    suspend fun saveSearchHistory(
+        query: String,
+        mode: SearchMode,
+        matchedPostId: String? = null,
+        thumbnailData: String? = null
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/searchHistory"
+        return try {
+            val uid = requireUserId()
+            val cleanQuery = query.trim().take(140)
+            require(cleanQuery.isNotEmpty()) { "Search query cannot be empty." }
+            val historyId = deterministicSearchHistoryId(cleanQuery)
+            val ref = db.collection("users").document(uid)
+                .collection("searchHistory").document(historyId)
+            docPath = ref.path
+
+            val cleanPostId = matchedPostId?.takeIf { it.isNotBlank() && it.length <= 128 }
+            val cleanThumb = thumbnailData?.takeIf { it.isNotBlank() && it.length <= 220_000 }
+            val snap = ref.get().await()
+            if (!snap.exists()) {
+                val payload = mutableMapOf<String, Any?>(
+                    "userId" to uid,
+                    "query" to cleanQuery,
+                    "searchMode" to mode.name,
+                    "matchedPostId" to cleanPostId,
+                    "thumbnailData" to cleanThumb,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                ref.set(payload).await()
+            } else {
+                val update = mutableMapOf<String, Any?>(
+                    "query" to cleanQuery,
+                    "searchMode" to mode.name,
+                    "matchedPostId" to cleanPostId,
+                    "thumbnailData" to cleanThumb,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                ref.update(update).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSearchHistoryItem(historyId: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/searchHistory/$historyId"
+        return try {
+            val uid = requireUserId()
+            require(historyId.isNotBlank())
+            val ref = db.collection("users").document(uid)
+                .collection("searchHistory").document(historyId)
+            docPath = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCreatorAccounts(accountIds: List<String>): Result<Int> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/accounts"
+        return try {
+            val uid = requireUserId()
+            val cleanIds = accountIds.filter { it.isNotBlank() }.distinct()
+            if (cleanIds.isEmpty()) return Result.success(0)
+
+            val userRef = db.collection("users").document(uid)
+            val userSnap = userRef.get().await()
+            val activeId = userSnap.getString("activeAccountId").orEmpty()
+            val existingAccounts = userRef.collection("accounts").get().await()
+                .toObjects(CreatorAccount::class.java)
+
+            val deleteRefs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+            cleanIds.forEach { accId ->
+                deleteRefs += userRef.collection("accounts").document(accId)
+                val channelId = "${uid}_$accId"
+                val channelRef = db.collection("channels").document(channelId)
+                val connSnap = channelRef.collection("connectedAccounts")
+                    .whereEqualTo("userId", uid).get().await()
+                connSnap.documents.forEach { deleteRefs += it.reference }
+                val chCommentSnap = channelRef.collection("comments")
+                    .whereEqualTo("userId", uid).get().await()
+                chCommentSnap.documents.forEach { deleteRefs += it.reference }
+                val channelSnap = channelRef.get().await()
+                if (channelSnap.exists()) {
+                    deleteRefs += channelRef
+                }
+            }
+
+            deleteRefs.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it) }
+                batch.commit().await()
+            }
+
+            if (userSnap.exists() && activeId in cleanIds) {
+                val remaining = existingAccounts.filter { it.id !in cleanIds }
+                if (remaining.isNotEmpty()) {
+                    val nextAcc = remaining.first()
+                    val updateMap = mutableMapOf<String, Any>(
+                        "activeAccountId" to nextAcc.id,
+                        "fullName" to nextAcc.fullName.ifBlank { "MasterCard Creator" },
+                        "email" to nextAcc.email.ifBlank { "creator@mastercard.app" },
+                        "handle" to nextAcc.handle.ifBlank { "@mastercard" },
+                        "avatarPreset" to nextAcc.avatarPreset,
+                        "verified" to nextAcc.verified,
+                        "profileCompleted" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (!nextAcc.customPhotoData.isNullOrBlank()) {
+                        updateMap["customPhotoData"] = nextAcc.customPhotoData
+                    } else if (userSnap.contains("customPhotoData")) {
+                        updateMap["customPhotoData"] = FieldValue.delete()
+                    }
+                    if (!nextAcc.coverImageData.isNullOrBlank()) {
+                        updateMap["coverImageData"] = nextAcc.coverImageData
+                    } else if (userSnap.contains("coverImageData")) {
+                        updateMap["coverImageData"] = FieldValue.delete()
+                    }
+                    docPath = userRef.path
+                    userRef.update(updateMap).await()
+                } else {
+                    docPath = userRef.path
+                    userRef.update(
+                        mapOf(
+                            "activeAccountId" to "primary",
+                            "profileCompleted" to false,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(cleanIds.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMasterCardAppData(context: Context): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val refsToDelete = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+
+            // 1. User's posts and comments on them
+            val postsSnap = db.collection("posts").whereEqualTo("userId", uid).get().await()
+            postsSnap.documents.forEach { postDoc ->
+                val postComments = postDoc.reference.collection("comments")
+                    .whereEqualTo("userId", uid).get().await()
+                postComments.documents.forEach { refsToDelete += it.reference }
+                refsToDelete += postDoc.reference
+            }
+
+            // 2. Uploaded MP3 music tracks
+            val tracksSnap = db.collection("musicTracks").whereEqualTo("userId", uid).get().await()
+            tracksSnap.documents.forEach { refsToDelete += it.reference }
+
+            // 3. Channels, connected accounts, and channel comments
+            val channelsSnap = db.collection("channels").whereEqualTo("userId", uid).get().await()
+            channelsSnap.documents.forEach { chDoc ->
+                val connected = chDoc.reference.collection("connectedAccounts")
+                    .whereEqualTo("userId", uid).get().await()
+                connected.documents.forEach { refsToDelete += it.reference }
+                val chComments = chDoc.reference.collection("comments")
+                    .whereEqualTo("userId", uid).get().await()
+                chComments.documents.forEach { refsToDelete += it.reference }
+                refsToDelete += chDoc.reference
+            }
+
+            // 4. Private /users/{uid} subcollections
+            val userRef = db.collection("users").document(uid)
+            listOf(
+                "accounts",
+                "likedPosts",
+                "subscriptions",
+                "notifications",
+                "searchHistory",
+                "devices"
+            ).forEach { sub ->
+                val subSnap = userRef.collection(sub).get().await()
+                subSnap.documents.forEach { refsToDelete += it.reference }
+            }
+            val threadsSnap = userRef.collection("threads").get().await()
+            threadsSnap.documents.forEach { threadDoc ->
+                val msgsSnap = threadDoc.reference.collection("messages").get().await()
+                msgsSnap.documents.forEach { refsToDelete += it.reference }
+                refsToDelete += threadDoc.reference
+            }
+
+            val userSnap = userRef.get().await()
+            if (userSnap.exists()) {
+                refsToDelete += userRef
+            }
+
+            refsToDelete.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { ref ->
+                    docPath = ref.path
+                    batch.delete(ref)
+                }
+                batch.commit().await()
+            }
+
+            // 5. Clear local app media caches
+            runCatching {
+                File(context.filesDir, "uploads").deleteRecursively()
+                File(context.filesDir, "camera_captures").deleteRecursively()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeDevices(userId: String): Flow<List<DeviceSession>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        val path = "users/$uid/devices"
+        emitAll(
+            db.collection("users").document(uid).collection("devices")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        DeviceSession::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    handleStreamError(error, uid, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun registerOrRefreshDevice(
+        deviceId: String,
+        deviceName: String,
+        deviceModel: String,
+        platformVersion: String
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/devices/$deviceId"
+        return try {
+            val uid = requireUserId()
+            require(deviceId.isNotBlank() && deviceId.length <= 128)
+            val cleanName = deviceName.trim().ifBlank { "Android Device" }.take(80)
+            val cleanModel = deviceModel.trim().ifBlank { "Android" }.take(80)
+            val cleanVersion = platformVersion.trim().ifBlank { "Android" }.take(40)
+            val ref = db.collection("users").document(uid).collection("devices").document(deviceId)
+            docPath = ref.path
+            val snap = ref.get().await()
+            if (!snap.exists()) {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "deviceName" to cleanName,
+                        "deviceModel" to cleanModel,
+                        "platformVersion" to cleanVersion,
+                        "status" to DeviceStatus.ACTIVE.name,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "deviceName" to cleanName,
+                        "deviceModel" to cleanModel,
+                        "platformVersion" to cleanVersion,
+                        "status" to DeviceStatus.ACTIVE.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun logOutDevice(deviceId: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/devices/$deviceId"
+        return try {
+            val uid = requireUserId()
+            require(deviceId.isNotBlank() && deviceId.length <= 128)
+            val ref = db.collection("users").document(uid).collection("devices").document(deviceId)
+            docPath = ref.path
+            val snap = ref.get().await()
+            if (snap.exists()) {
+                ref.update(
+                    mapOf(
+                        "status" to DeviceStatus.LOGGED_OUT.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    companion object {
+        private const val DEVICE_PREFS = "mastercard_device_prefs"
+        private const val KEY_STABLE_DEVICE_ID = "stable_device_id"
+
+        fun getOrCreateStableDeviceId(context: Context): String {
+            val prefs = context.applicationContext.getSharedPreferences(DEVICE_PREFS, Context.MODE_PRIVATE)
+            val existing = prefs.getString(KEY_STABLE_DEVICE_ID, null)
+            if (!existing.isNullOrBlank()) return existing
+            val generated = "dev_${UUID.randomUUID().toString().replace("-", "").take(24)}"
+            prefs.edit().putString(KEY_STABLE_DEVICE_ID, generated).apply()
+            return generated
+        }
+
+        fun currentDeviceInfo(): Triple<String, String, String> {
+            val manufacturer = Build.MANUFACTURER.orEmpty().trim()
+            val model = Build.MODEL.orEmpty().trim().ifBlank { "Android Device" }
+            val displayName = if (manufacturer.isNotBlank() && !model.startsWith(manufacturer, ignoreCase = true)) {
+                "${manufacturer.replaceFirstChar { it.uppercase() }} $model"
+            } else {
+                model
+            }
+            val version = "Android ${Build.VERSION.RELEASE ?: "14"}"
+            return Triple(displayName.take(80), model.take(80), version.take(40))
         }
     }
 }

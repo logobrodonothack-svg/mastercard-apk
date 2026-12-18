@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
@@ -78,6 +79,7 @@ fun SettingsScreen(
     onEditProfile: () -> Unit,
     onOpenConnectedAccounts: () -> Unit,
     onOpenYourActivity: () -> Unit,
+    onOpenDevices: () -> Unit,
     onSignOut: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -356,7 +358,20 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Your activity (Video / Photo / Short)")
+                            Text("Your activity (Media / Account / MasterCard App)")
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenDevices,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_devices_button")
+                        ) {
+                            Icon(Icons.Filled.Devices, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Devices (Manage & Log out)")
                         }
                     }
                 }

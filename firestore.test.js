@@ -403,3 +403,93 @@ test("100-item Carousel posts with mentions/hashtags and owner activity batch de
   await assertSucceeds(aliceDb.collection("posts").doc("carousel_100").delete());
 });
 
+test("Search history enforces owner isolation and MasterCard App & Account delete succeed for owner only", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID, ts)));
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("accounts").doc("alt_1").set(validCreatorAccount(ALICE_UID, ts))
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("searchHistory").doc("q_1").set({
+      userId: ALICE_UID,
+      query: "Play workout music",
+      searchMode: "VOICE",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Non-owner cannot read or delete search history or user account
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("searchHistory").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("accounts").doc("alt_1").delete());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).delete());
+
+  // Owner can delete searchHistory, accounts, and MasterCard App root doc
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("searchHistory").doc("q_1").delete());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("accounts").doc("alt_1").delete());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).delete());
+});
+
+test("Channel coverImageData updates and DeviceSession log out enforce owner-only access", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("channels").doc("ch_cover").set({
+      userId: ALICE_UID,
+      accountId: "primary",
+      displayName: "Alice Studio",
+      handle: "@alicestudio",
+      bio: "Channel with banner",
+      avatarPreset: "MASTERCARD_EMBLEM",
+      coverImageData: "data:image/jpeg;base64,/9j/4AAQ",
+      verified: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("channels").doc("ch_cover").update({
+      coverImageData: "data:image/jpeg;base64,updated",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc("dev_pixel").set({
+      userId: ALICE_UID,
+      deviceName: "Google Pixel",
+      deviceModel: "Pixel 9",
+      platformVersion: "Android 15",
+      status: "ACTIVE",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("devices").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("devices").doc("dev_pixel").update({
+      status: "LOGGED_OUT",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc("dev_pixel").update({
+      status: "LOGGED_OUT",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc("dev_pixel").delete()
+  );
+});
+
+
+

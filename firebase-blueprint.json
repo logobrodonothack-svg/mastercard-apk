@@ -12,6 +12,7 @@
         "handle": { "type": "string" },
         "avatarPreset": { "type": "string", "enum": ["MASTERCARD_EMBLEM", "OBSIDIAN_GOLD", "VERMILION_PULSE", "CUSTOM_PHOTO"] },
         "customPhotoData": { "type": "string" },
+        "coverImageData": { "type": "string" },
         "verified": { "type": "boolean" },
         "pushNotificationsEnabled": { "type": "boolean" },
         "notificationSound": { "type": "string" },
@@ -39,6 +40,7 @@
         "bio": { "type": "string" },
         "avatarPreset": { "type": "string", "enum": ["MASTERCARD_EMBLEM", "OBSIDIAN_GOLD", "VERMILION_PULSE", "CUSTOM_PHOTO"] },
         "customPhotoData": { "type": "string" },
+        "coverImageData": { "type": "string" },
         "verified": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -57,6 +59,7 @@
         "bio": { "type": "string" },
         "avatarPreset": { "type": "string" },
         "customPhotoData": { "type": "string" },
+        "coverImageData": { "type": "string" },
         "verified": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -206,6 +209,21 @@
       },
       "required": ["userId", "threadId", "senderName", "text", "outgoing", "createdAt", "updatedAt"]
     },
+    "SearchHistoryItem": {
+      "title": "Search History Item",
+      "description": "Saved user text, voice, or song search query.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "query": { "type": "string" },
+        "searchMode": { "type": "string", "enum": ["TEXT", "VOICE", "SONG"] },
+        "matchedPostId": { "type": "string" },
+        "thumbnailData": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "query", "searchMode", "createdAt", "updatedAt"]
+    },
     "AppNotification": {
       "title": "In-App Notification",
       "type": "object",
@@ -222,6 +240,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "title", "body", "notifType", "read", "soundName", "createdAt", "updatedAt"]
+    },
+    "DeviceSession": {
+      "title": "Signed-in Device Session",
+      "description": "Tracks signed-in devices for Settings -> Devices -> Log out and session expiry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "deviceModel": { "type": "string" },
+        "platformVersion": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "LOGGED_OUT"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "deviceName", "deviceModel", "platformVersion", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -232,6 +265,8 @@
     "/users/{userId}/threads/{threadId}": { "schema": { "$ref": "#/entities/MessageThread" }, "description": "Direct message threads" },
     "/users/{userId}/threads/{threadId}/messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Messages in a thread" },
     "/users/{userId}/notifications/{notifId}": { "schema": { "$ref": "#/entities/AppNotification" }, "description": "Notifications list for userId" },
+    "/users/{userId}/searchHistory/{historyId}": { "schema": { "$ref": "#/entities/SearchHistoryItem" }, "description": "Recent text, voice, and song searches for userId" },
+    "/users/{userId}/devices/{deviceId}": { "schema": { "$ref": "#/entities/DeviceSession" }, "description": "Signed-in device sessions for userId" },
     "/channels/{channelId}": { "schema": { "$ref": "#/entities/ChannelProfile" }, "description": "Public creator channel profiles" },
     "/channels/{channelId}/comments/{commentId}": { "schema": { "$ref": "#/entities/CommentItem" }, "description": "Channel wall comments" },
     "/channels/{channelId}/connectedAccounts/{platformId}": { "schema": { "$ref": "#/entities/ConnectedSocialAccount" }, "description": "Connected YouTube/TikTok/Facebook/Instagram/Threads accounts" },

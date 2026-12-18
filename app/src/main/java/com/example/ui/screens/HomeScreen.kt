@@ -88,6 +88,7 @@ fun HomeScreen(
     uploadedTracks: List<MusicTrack> = emptyList(),
     unreadNotifCount: Int,
     currentUserId: String,
+    onOpenSearch: (String) -> Unit = {},
     onOpenNotifications: () -> Unit,
     onOpenChannel: (String) -> Unit,
     onOpenCreate: () -> Unit,
@@ -97,8 +98,6 @@ fun HomeScreen(
     onDeletePost: (String) -> Unit
 ) {
     var filterType by remember { mutableStateOf<MediaType?>(null) }
-    var showSearch by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
 
     val resolveMentionChannelId: (String) -> String? = remember(channels) {
         { token ->
@@ -111,16 +110,9 @@ fun HomeScreen(
     }
 
     val allPosts = (postsState as? UiState.Success)?.data.orEmpty()
-    val filteredPosts = remember(allPosts, filterType, searchQuery) {
+    val filteredPosts = remember(allPosts, filterType) {
         allPosts.filter { post ->
-            val matchesType = filterType == null || post.resolvedMediaType() == filterType
-            val matchesQuery = searchQuery.isBlank() ||
-                post.title.contains(searchQuery, ignoreCase = true) ||
-                post.caption.contains(searchQuery, ignoreCase = true) ||
-                post.authorName.contains(searchQuery, ignoreCase = true) ||
-                post.hashtags.any { it.contains(searchQuery, ignoreCase = true) } ||
-                post.mentions.any { it.contains(searchQuery, ignoreCase = true) }
-            matchesType && matchesQuery
+            filterType == null || post.resolvedMediaType() == filterType
         }
     }
 
@@ -151,14 +143,11 @@ fun HomeScreen(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
-                            onClick = {
-                                showSearch = !showSearch
-                                if (!showSearch) searchQuery = ""
-                            },
+                            onClick = { onOpenSearch("") },
                             modifier = Modifier.testTag("home_search_toggle")
                         ) {
                             Icon(
-                                imageVector = if (showSearch) Icons.Filled.Close else Icons.Filled.Search,
+                                imageVector = Icons.Filled.Search,
                                 contentDescription = "Search Feed"
                             )
                         }
@@ -193,19 +182,6 @@ fun HomeScreen(
                             modifier = Modifier.testTag("home_channel_avatar")
                         )
                     }
-                }
-            }
-
-            if (showSearch) {
-                item {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search videos, photos, or channels...") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             }
 
@@ -314,8 +290,7 @@ fun HomeScreen(
                                     resolveMentionChannelId(token)?.let(onOpenChannel)
                                 },
                                 onHashtagClick = { tag ->
-                                    showSearch = true
-                                    searchQuery = tag
+                                    onOpenSearch(tag)
                                 },
                                 onToggleLike = { onToggleLike(post) },
                                 onOpenComments = { onOpenComments(post) },

@@ -51,6 +51,7 @@ service cloud.firestore {
              data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 40 &&
              data.avatarPreset is string && isValidAvatarPreset(data.avatarPreset) &&
              (!('customPhotoData' in data) || (data.customPhotoData is string && data.customPhotoData.size() <= 180000)) &&
+             (!('coverImageData' in data) || (data.coverImageData is string && data.coverImageData.size() <= 220000)) &&
              data.verified is bool &&
              data.pushNotificationsEnabled is bool &&
              data.notificationSound is string && data.notificationSound.size() >= 1 && data.notificationSound.size() <= 80 &&
@@ -68,6 +69,7 @@ service cloud.firestore {
              data.bio is string && data.bio.size() <= 240 &&
              data.avatarPreset is string && isValidAvatarPreset(data.avatarPreset) &&
              (!('customPhotoData' in data) || (data.customPhotoData is string && data.customPhotoData.size() <= 180000)) &&
+             (!('coverImageData' in data) || (data.coverImageData is string && data.coverImageData.size() <= 220000)) &&
              data.verified is bool &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp;
@@ -81,6 +83,7 @@ service cloud.firestore {
              data.bio is string && data.bio.size() <= 240 &&
              data.avatarPreset is string && isValidAvatarPreset(data.avatarPreset) &&
              (!('customPhotoData' in data) || (data.customPhotoData is string && data.customPhotoData.size() <= 180000)) &&
+             (!('coverImageData' in data) || (data.coverImageData is string && data.coverImageData.size() <= 220000)) &&
              data.verified is bool &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp;
@@ -177,6 +180,16 @@ service cloud.firestore {
              data.updatedAt is timestamp;
     }
 
+    function isValidSearchHistoryItem(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.query is string && data.query.size() >= 1 && data.query.size() <= 140 &&
+             data.searchMode is string && data.searchMode in ['TEXT', 'VOICE', 'SONG'] &&
+             (!('matchedPostId' in data) || (data.matchedPostId is string && data.matchedPostId.size() <= 128)) &&
+             (!('thumbnailData' in data) || (data.thumbnailData is string && data.thumbnailData.size() <= 220000)) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
     function isValidNotification(data) {
       return data.userId is string && data.userId == request.auth.uid &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
@@ -186,6 +199,16 @@ service cloud.firestore {
              (!('postId' in data) || isValidId(data.postId)) &&
              data.read is bool &&
              data.soundName is string && data.soundName.size() >= 1 && data.soundName.size() <= 80 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidDeviceSession(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 80 &&
+             data.deviceModel is string && data.deviceModel.size() >= 1 && data.deviceModel.size() <= 80 &&
+             data.platformVersion is string && data.platformVersion.size() >= 1 && data.platformVersion.size() <= 40 &&
+             data.status is string && data.status in ['ACTIVE', 'LOGGED_OUT'] &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp;
     }
@@ -205,7 +228,7 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'activeAccountId', 'fullName', 'email', 'handle',
-                         'avatarPreset', 'customPhotoData', 'verified',
+                         'avatarPreset', 'customPhotoData', 'coverImageData', 'verified',
                          'pushNotificationsEnabled', 'notificationSound', 'autoplayShorts',
                          'profileCompleted', 'createdAt', 'updatedAt'
                        ]) &&
@@ -220,7 +243,7 @@ service cloud.firestore {
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'activeAccountId', 'fullName', 'email', 'handle',
-                         'avatarPreset', 'customPhotoData', 'verified',
+                         'avatarPreset', 'customPhotoData', 'coverImageData', 'verified',
                          'pushNotificationsEnabled', 'notificationSound', 'autoplayShorts',
                          'profileCompleted', 'updatedAt'
                        ]);
@@ -240,7 +263,7 @@ service cloud.firestore {
                          ]) &&
                          incoming().keys().hasOnly([
                            'userId', 'fullName', 'email', 'handle', 'bio',
-                           'avatarPreset', 'customPhotoData', 'verified', 'createdAt', 'updatedAt'
+                           'avatarPreset', 'customPhotoData', 'coverImageData', 'verified', 'createdAt', 'updatedAt'
                          ]) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
@@ -253,7 +276,7 @@ service cloud.firestore {
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'fullName', 'email', 'handle', 'bio',
-                           'avatarPreset', 'customPhotoData', 'verified', 'updatedAt'
+                           'avatarPreset', 'customPhotoData', 'coverImageData', 'verified', 'updatedAt'
                          ]);
       }
 
@@ -356,6 +379,59 @@ service cloud.firestore {
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
       }
+
+      // Search History (Text, Voice, Song)
+      match /searchHistory/{historyId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(historyId);
+        allow create: if isOwner(userId) && isValidId(historyId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'query', 'searchMode', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'query', 'searchMode', 'matchedPostId',
+                           'thumbnailData', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidSearchHistoryItem(incoming());
+
+        allow update: if isOwner(userId) && isValidId(historyId) &&
+                         isValidSearchHistoryItem(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt is timestamp &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'query', 'searchMode', 'matchedPostId', 'thumbnailData', 'updatedAt'
+                         ]);
+      }
+
+      // Signed-in Device Sessions (Settings -> Devices -> Log out)
+      match /devices/{deviceId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(deviceId);
+        allow create: if isOwner(userId) && isValidId(deviceId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'deviceName', 'deviceModel', 'platformVersion', 'status', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'deviceName', 'deviceModel', 'platformVersion', 'status', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidDeviceSession(incoming());
+
+        allow update: if isOwner(userId) && isValidId(deviceId) &&
+                         isValidDeviceSession(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'deviceName', 'deviceModel', 'platformVersion', 'status', 'updatedAt'
+                         ]);
+      }
     }
 
     // --- Public Community Channels (/u/channel/) & Connected Social Accounts ---
@@ -370,7 +446,7 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'accountId', 'displayName', 'handle',
-                         'bio', 'avatarPreset', 'customPhotoData', 'verified',
+                         'bio', 'avatarPreset', 'customPhotoData', 'coverImageData', 'verified',
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
@@ -386,7 +462,7 @@ service cloud.firestore {
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'displayName', 'handle', 'bio', 'avatarPreset',
-                         'customPhotoData', 'verified', 'updatedAt'
+                         'customPhotoData', 'coverImageData', 'verified', 'updatedAt'
                        ]);
 
       allow delete: if isSignedIn() && isValidId(channelId) && existing().userId == request.auth.uid;

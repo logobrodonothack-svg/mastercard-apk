@@ -5,6 +5,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Link
@@ -55,6 +57,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -78,6 +82,7 @@ import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.MasterCardAmber
 import com.example.ui.theme.MasterCardRed
 import com.example.ui.theme.ObsidianBlack
+import com.example.util.PhotoUtils
 import kotlinx.coroutines.flow.Flow
 
 private enum class ChannelTab(val label: String, val enabled: Boolean = true) {
@@ -159,16 +164,41 @@ fun ChannelScreen(
         ) {
             // Channel Banner & /u/channel/ Route Header
             item {
+                val coverBitmap = remember(resolvedChannel.coverImageData) {
+                    PhotoUtils.decodeDataUriToBitmap(resolvedChannel.coverImageData)?.asImageBitmap()
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(136.dp)
+                        .height(156.dp)
                         .background(
                             Brush.linearGradient(
                                 listOf(ObsidianBlack, MasterCardRed.copy(alpha = 0.82f), MasterCardAmber.copy(alpha = 0.72f))
                             )
                         )
                 ) {
+                    if (coverBitmap != null) {
+                        Image(
+                            bitmap = coverBitmap,
+                            contentDescription = "${resolvedChannel.displayName} cover image",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Black.copy(alpha = 0.48f),
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.42f)
+                                        )
+                                    )
+                                )
+                        )
+                    }
+
                     IconButton(
                         onClick = onBack,
                         modifier = Modifier
@@ -199,6 +229,38 @@ fun ChannelScreen(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
+                    }
+
+                    if (isOwner) {
+                        Surface(
+                            onClick = onEditChannel,
+                            color = Color.Black.copy(alpha = 0.68f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(12.dp)
+                                .testTag("channel_add_cover_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AddPhotoAlternate,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (coverBitmap == null) "Add Cover Image" else "Change Cover",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -26,10 +27,8 @@ import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -43,6 +42,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,32 +63,44 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.signOutUser
+import com.example.data.model.DeviceStatus
 import com.example.data.model.MediaPost
 import com.example.data.model.MediaType
 import com.example.data.model.UiState
 import com.example.data.repository.MasterCardRepository
 import com.example.ui.auth.AuthScreen
 import com.example.ui.components.MasterCardCirclesMark
+import com.example.ui.components.MasterCardOfflineRetryScreen
+import com.example.ui.components.OfflineConnectionBanner
+import com.example.ui.components.SessionExpiredDialog
 import com.example.ui.screens.AccountSetupScreen
 import com.example.ui.screens.ChannelScreen
 import com.example.ui.screens.ConnectedAccountsScreen
 import com.example.ui.screens.CreateScreen
+import com.example.ui.screens.DevicesScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MediaDetailWatchScreen
 import com.example.ui.screens.MessagesScreen
 import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.PostCommentsBottomSheet
+import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ShortsScreen
 import com.example.ui.screens.SwitchAccountScreen
+import com.example.ui.screens.VoiceSongMode
+import com.example.ui.screens.VoiceSongSearchScreen
 import com.example.ui.screens.YourActivityScreen
 import com.example.ui.viewmodel.MasterCardViewModel
+import com.example.util.NetworkMonitor
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 
 private enum class MasterCardTab(
     val label: String,
@@ -117,6 +129,14 @@ fun AppNavigation(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
+    val observedOnline by remember(context) { NetworkMonitor.observeIsOnline(context) }
+        .collectAsStateWithLifecycle(initialValue = NetworkMonitor.isOnline(context))
+    var effectiveOnline by remember { mutableStateOf(NetworkMonitor.isOnline(context)) }
+    LaunchedEffect(observedOnline) {
+        effectiveOnline = observedOnline
+    }
+    var authRetryNonce by remember { mutableIntStateOf(0) }
+
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var checkingAutoSignIn by remember { mutableStateOf(Firebase.auth.currentUser == null) }
 
@@ -131,8 +151,8 @@ fun AppNavigation(
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    LaunchedEffect(Unit) {
-        if (Firebase.auth.currentUser == null) {
+    LaunchedEffect(authRetryNonce) {
+        if (Firebase.auth.currentUser == null && effectiveOnline) {
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
@@ -145,6 +165,8 @@ fun AppNavigation(
                 },
                 scope = scope
             )
+        } else if (!effectiveOnline) {
+            checkingAutoSignIn = false
         }
     }
 
@@ -155,9 +177,37 @@ fun AppNavigation(
                 CircularProgressIndicator()
             }
         } else {
-            AuthScreen(
-                onAuthSuccess = { currentUser = Firebase.auth.currentUser }
-            )
+            val authSnackbarHost = remember { SnackbarHostState() }
+            Box(modifier = Modifier.fillMaxSize()) {
+                AuthScreen(
+                    onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+                )
+                if (!effectiveOnline) {
+                    OfflineConnectionBanner(
+                        onTryAgain = {
+                            val nowOnline = NetworkMonitor.isOnline(context)
+                            effectiveOnline = nowOnline
+                            if (nowOnline) {
+                                authRetryNonce++
+                            } else {
+                                scope.launch {
+                                    authSnackbarHost.showSnackbar("No internet connection")
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .safeDrawingPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+                SnackbarHost(
+                    hostState = authSnackbarHost,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .safeDrawingPadding()
+                )
+            }
         }
     } else {
         val uid = user.uid
@@ -167,6 +217,12 @@ fun AppNavigation(
                 initialEmail = user.email.orEmpty(),
                 initialDisplayName = user.displayName.orEmpty(),
                 initialChannelSlug = initialChannelSlug,
+                observedOnline = effectiveOnline,
+                onRefreshConnectivity = {
+                    val nowOnline = NetworkMonitor.isOnline(context)
+                    effectiveOnline = nowOnline
+                    nowOnline
+                },
                 onConsumeDeepLink = onConsumeDeepLink,
                 onSignOut = {
                     signOutUser(
@@ -186,10 +242,13 @@ private fun AuthenticatedMasterCardShell(
     initialEmail: String,
     initialDisplayName: String,
     initialChannelSlug: String?,
+    observedOnline: Boolean,
+    onRefreshConnectivity: () -> Boolean,
     onConsumeDeepLink: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val viewModel: MasterCardViewModel = viewModel(
         key = currentUserId,
         factory = viewModelFactory {
@@ -218,14 +277,92 @@ private fun AuthenticatedMasterCardShell(
     val subscribedChannelIdsState by viewModel.subscribedChannelIdsState.collectAsStateWithLifecycle()
     val threadsState by viewModel.threadsState.collectAsStateWithLifecycle()
     val notificationsState by viewModel.notificationsState.collectAsStateWithLifecycle()
+    val searchHistoryState by viewModel.searchHistoryState.collectAsStateWithLifecycle()
+    val devicesState by viewModel.devicesState.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
     val feedbackMessage by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+
+    val currentDeviceId = remember(context) { MasterCardRepository.getOrCreateStableDeviceId(context) }
+    var registeredThisSession by remember(currentUserId) { mutableStateOf(false) }
+    var sessionExpired by remember(currentUserId) { mutableStateOf(false) }
+    var tokenCheckTick by remember(currentUserId) { mutableIntStateOf(0) }
+
+    LaunchedEffect(currentUserId, observedOnline, tokenCheckTick) {
+        if (observedOnline && !registeredThisSession && !sessionExpired) {
+            viewModel.registerCurrentDevice(context)
+            registeredThisSession = true
+        }
+    }
+
+    // Monitor current device session revocation in Firestore (Devices -> Log out)
+    LaunchedEffect(devicesState, currentDeviceId) {
+        val devices = (devicesState as? UiState.Success)?.data ?: return@LaunchedEffect
+        val thisDevice = devices.firstOrNull { it.id == currentDeviceId }
+        if (thisDevice != null && thisDevice.resolvedStatus() == DeviceStatus.LOGGED_OUT) {
+            sessionExpired = true
+        }
+    }
+
+    // Monitor Firebase Auth token validity without flagging transient offline errors
+    DisposableEffect(currentUserId) {
+        val idTokenListener = FirebaseAuth.IdTokenListener { auth ->
+            val u = auth.currentUser
+            if (u == null) {
+                sessionExpired = true
+            } else {
+                u.getIdToken(false).addOnCompleteListener { task ->
+                    if (!task.isSuccessful) {
+                        val ex = task.exception
+                        val isAuthExpiry = ex is FirebaseAuthInvalidUserException ||
+                            (ex is FirebaseAuthException && ex.errorCode in setOf(
+                                "ERROR_USER_TOKEN_EXPIRED",
+                                "ERROR_INVALID_USER_TOKEN",
+                                "ERROR_USER_DISABLED",
+                                "ERROR_USER_NOT_FOUND"
+                            ))
+                        if (isAuthExpiry) {
+                            sessionExpired = true
+                        }
+                    }
+                }
+            }
+        }
+        Firebase.auth.addIdTokenListener(idTokenListener)
+        onDispose { Firebase.auth.removeIdTokenListener(idTokenListener) }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(feedbackMessage) {
         val msg = feedbackMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         viewModel.clearFeedback()
+    }
+
+    val triggerRetry: () -> Unit = {
+        val onlineNow = onRefreshConnectivity()
+        if (onlineNow) {
+            viewModel.retryAll()
+            tokenCheckTick++
+            Firebase.auth.currentUser?.getIdToken(true)?.addOnCompleteListener { task ->
+                if (!task.isSuccessful) {
+                    val ex = task.exception
+                    val isAuthExpiry = ex is FirebaseAuthInvalidUserException ||
+                        (ex is FirebaseAuthException && ex.errorCode in setOf(
+                            "ERROR_USER_TOKEN_EXPIRED",
+                            "ERROR_INVALID_USER_TOKEN",
+                            "ERROR_USER_DISABLED",
+                            "ERROR_USER_NOT_FOUND"
+                        ))
+                    if (isAuthExpiry) {
+                        sessionExpired = true
+                    }
+                }
+            }
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("No internet connection")
+            }
+        }
     }
 
     val account = (accountState as? UiState.Success)?.data
@@ -257,9 +394,13 @@ private fun AuthenticatedMasterCardShell(
     var watchPostId by remember { mutableStateOf<String?>(null) }
     var showConnectedAccounts by remember { mutableStateOf(false) }
     var showYourActivity by remember { mutableStateOf(false) }
+    var showDevices by remember { mutableStateOf(false) }
     var showSwitchAccount by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showNotifications by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var searchInitialQuery by remember { mutableStateOf("") }
+    var voiceSongMode by remember { mutableStateOf<VoiceSongMode?>(null) }
     var commentsPost by remember { mutableStateOf<MediaPost?>(null) }
 
     LaunchedEffect(initialChannelSlug, channels, account) {
@@ -275,6 +416,13 @@ private fun AuthenticatedMasterCardShell(
 
     Box(modifier = Modifier.fillMaxSize()) {
         when {
+            accountState is UiState.Loading && !observedOnline -> {
+                MasterCardOfflineRetryScreen(
+                    detailMessage = "No internet connection",
+                    onTryAgain = triggerRetry,
+                    onSignOut = onSignOut
+                )
+            }
             accountState is UiState.Loading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
@@ -282,35 +430,24 @@ private fun AuthenticatedMasterCardShell(
             }
             accountState is UiState.Error -> {
                 val errMsg = (accountState as UiState.Error).message
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = errMsg,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = onSignOut) {
-                        Text("Sign Out")
-                    }
-                }
+                MasterCardOfflineRetryScreen(
+                    detailMessage = if (!observedOnline) "No internet connection" else errMsg,
+                    onTryAgain = triggerRetry,
+                    onSignOut = onSignOut
+                )
             }
             isAddingNewAccount -> {
                 AccountSetupScreen(
                     existingAccount = account,
                     initialBio = "",
+                    initialCoverImageData = null,
                     defaultName = initialDisplayName,
                     defaultEmail = initialEmail,
                     isSaving = isSaving,
                     isEditingExisting = false,
                     isAddingNewAccount = true,
                     onBack = { isAddingNewAccount = false },
-                    onSave = { fullName, email, handle, bio, preset, photoData, verified ->
+                    onSave = { fullName, email, handle, bio, preset, photoData, coverData, verified ->
                         viewModel.saveAccountProfile(
                             fullName = fullName,
                             email = email,
@@ -318,6 +455,7 @@ private fun AuthenticatedMasterCardShell(
                             bio = bio,
                             avatarPreset = preset,
                             customPhotoData = photoData,
+                            coverImageData = coverData,
                             verified = verified,
                             isNewAccount = true,
                             onComplete = {
@@ -330,19 +468,20 @@ private fun AuthenticatedMasterCardShell(
             }
             account == null || !account.profileCompleted || isEditingAccount -> {
                 val isEditingExisting = account != null && account.profileCompleted
-                val currentBio = remember(channels, account) {
-                    channels.firstOrNull { it.id == account?.activeChannelId() }?.bio.orEmpty()
+                val currentChannel = remember(channels, account) {
+                    channels.firstOrNull { it.id == account?.activeChannelId() }
                 }
                 AccountSetupScreen(
                     existingAccount = account,
-                    initialBio = currentBio,
+                    initialBio = currentChannel?.bio.orEmpty(),
+                    initialCoverImageData = currentChannel?.coverImageData ?: account?.coverImageData,
                     defaultName = initialDisplayName,
                     defaultEmail = initialEmail,
                     isSaving = isSaving,
                     isEditingExisting = isEditingExisting,
                     isAddingNewAccount = false,
                     onBack = if (isEditingExisting) { { isEditingAccount = false } } else null,
-                    onSave = { fullName, email, handle, bio, preset, photoData, verified ->
+                    onSave = { fullName, email, handle, bio, preset, photoData, coverData, verified ->
                         viewModel.saveAccountProfile(
                             accountId = account?.activeAccountId ?: "primary",
                             fullName = fullName,
@@ -351,9 +490,29 @@ private fun AuthenticatedMasterCardShell(
                             bio = bio,
                             avatarPreset = preset,
                             customPhotoData = photoData,
+                            coverImageData = coverData,
                             verified = verified,
                             isNewAccount = false,
                             onComplete = { isEditingAccount = false }
+                        )
+                    }
+                )
+            }
+            showDevices -> {
+                DevicesScreen(
+                    devicesState = devicesState,
+                    currentDeviceId = currentDeviceId,
+                    isSaving = isSaving,
+                    onBack = { showDevices = false },
+                    onLogOutDevice = { target ->
+                        viewModel.logOutDevice(
+                            deviceId = target.id,
+                            isCurrentDevice = target.id == currentDeviceId,
+                            onCurrentDeviceLoggedOut = {
+                                showDevices = false
+                                showSettings = false
+                                sessionExpired = true
+                            }
                         )
                     }
                 )
@@ -378,18 +537,79 @@ private fun AuthenticatedMasterCardShell(
                 )
             }
             showYourActivity -> {
+                val creatorAccounts = (creatorAccountsState as? UiState.Success)?.data.orEmpty()
                 YourActivityScreen(
                     allPosts = allPosts,
+                    creatorAccounts = creatorAccounts,
+                    activeAccountId = account.activeAccountId,
                     currentUserId = currentUserId,
                     isSaving = isSaving,
                     onBack = { showYourActivity = false },
                     onDeleteSelected = { ids, onDone ->
                         viewModel.deletePosts(ids, onComplete = onDone)
                     },
+                    onDeleteAccounts = { accIds, onDone ->
+                        viewModel.deleteCreatorAccounts(accIds, onComplete = onDone)
+                    },
+                    onDeleteMasterCardApp = {
+                        viewModel.deleteMasterCardApp(context) {
+                            showYourActivity = false
+                            showSettings = false
+                            onSignOut()
+                        }
+                    },
                     onOpenPost = { post ->
                         showYourActivity = false
                         showSettings = false
                         watchPostId = post.id
+                    }
+                )
+            }
+            voiceSongMode != null -> {
+                VoiceSongSearchScreen(
+                    initialMode = voiceSongMode ?: VoiceSongMode.VOICE,
+                    uploadedTracks = uploadedTracks,
+                    onClose = { voiceSongMode = null },
+                    onOpenSettings = {
+                        voiceSongMode = null
+                        showSettings = true
+                    },
+                    onResultSelected = { resultQuery, mode ->
+                        voiceSongMode = null
+                        searchInitialQuery = resultQuery
+                        showSearch = true
+                        val firstPost = allPosts.firstOrNull { post ->
+                            post.title.contains(resultQuery, ignoreCase = true) ||
+                                post.musicTitle?.contains(resultQuery, ignoreCase = true) == true
+                        }
+                        viewModel.saveSearchHistory(
+                            query = resultQuery,
+                            mode = mode,
+                            matchedPostId = firstPost?.id,
+                            thumbnailData = firstPost?.thumbnailData
+                        )
+                    }
+                )
+            }
+            showSearch -> {
+                SearchScreen(
+                    initialQuery = searchInitialQuery,
+                    allPosts = allPosts,
+                    channels = channels,
+                    uploadedTracks = uploadedTracks,
+                    searchHistoryState = searchHistoryState,
+                    onBack = { showSearch = false },
+                    onOpenVoiceSearch = { voiceSongMode = VoiceSongMode.VOICE },
+                    onOpenSongSearch = { voiceSongMode = VoiceSongMode.SONG },
+                    onSaveSearchHistory = viewModel::saveSearchHistory,
+                    onDeleteSearchHistoryItem = viewModel::deleteSearchHistoryItem,
+                    onOpenPost = { post ->
+                        showSearch = false
+                        watchPostId = post.id
+                    },
+                    onOpenChannel = { chId ->
+                        showSearch = false
+                        openChannelId = chId
                     }
                 )
             }
@@ -402,6 +622,7 @@ private fun AuthenticatedMasterCardShell(
                     onEditProfile = { isEditingAccount = true },
                     onOpenConnectedAccounts = { showConnectedAccounts = true },
                     onOpenYourActivity = { showYourActivity = true },
+                    onOpenDevices = { showDevices = true },
                     onSignOut = onSignOut
                 )
             }
@@ -607,6 +828,10 @@ private fun AuthenticatedMasterCardShell(
                                         uploadedTracks = uploadedTracks,
                                         unreadNotifCount = unreadNotifCount,
                                         currentUserId = currentUserId,
+                                        onOpenSearch = { q ->
+                                            searchInitialQuery = q
+                                            showSearch = true
+                                        },
                                         onOpenNotifications = { showNotifications = true },
                                         onOpenChannel = { channelId -> openChannelId = channelId },
                                         onOpenCreate = {
@@ -741,12 +966,31 @@ private fun AuthenticatedMasterCardShell(
             }
         }
 
+        if (!observedOnline && accountState !is UiState.Loading && accountState !is UiState.Error) {
+            OfflineConnectionBanner(
+                onTryAgain = triggerRetry,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .safeDrawingPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
+
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .safeDrawingPadding()
                 .padding(bottom = 68.dp)
+        )
+    }
+
+    if (sessionExpired) {
+        SessionExpiredDialog(
+            onConfirmOk = {
+                sessionExpired = false
+                onSignOut()
+            }
         )
     }
 

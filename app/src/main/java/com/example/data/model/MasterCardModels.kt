@@ -133,6 +133,7 @@ data class UserAccount(
     val handle: String = "@mastercard",
     val avatarPreset: String = AvatarPreset.MASTERCARD_EMBLEM.name,
     val customPhotoData: String? = null,
+    val coverImageData: String? = null,
     val verified: Boolean = true,
     val pushNotificationsEnabled: Boolean = true,
     val notificationSound: String = NotificationSoundOption.CAROL_OF_THE_BELLS.label,
@@ -162,6 +163,7 @@ data class CreatorAccount(
     val bio: String = "",
     val avatarPreset: String = AvatarPreset.MASTERCARD_EMBLEM.name,
     val customPhotoData: String? = null,
+    val coverImageData: String? = null,
     val verified: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -180,6 +182,7 @@ data class ChannelProfile(
     val bio: String = "",
     val avatarPreset: String = AvatarPreset.MASTERCARD_EMBLEM.name,
     val customPhotoData: String? = null,
+    val coverImageData: String? = null,
     val verified: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -490,6 +493,55 @@ data class AppNotification(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun resolvedType(): NotifType = NotifType.fromRaw(notifType)
+}
+
+enum class SearchMode(val label: String) {
+    TEXT("Search"),
+    VOICE("Voice"),
+    SONG("Song");
+
+    companion object {
+        fun fromRaw(raw: String): SearchMode = entries.firstOrNull { it.name == raw } ?: TEXT
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class SearchHistoryItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val query: String = "",
+    val searchMode: String = SearchMode.TEXT.name,
+    val matchedPostId: String? = null,
+    val thumbnailData: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun resolvedMode(): SearchMode = SearchMode.fromRaw(searchMode)
+}
+
+enum class DeviceStatus {
+    ACTIVE,
+    LOGGED_OUT;
+
+    companion object {
+        fun fromRaw(raw: String): DeviceStatus = entries.firstOrNull { it.name == raw } ?: ACTIVE
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class DeviceSession(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val deviceName: String = "",
+    val deviceModel: String = "",
+    val platformVersion: String = "",
+    val status: String = DeviceStatus.ACTIVE.name,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun resolvedStatus(): DeviceStatus = DeviceStatus.fromRaw(status)
 }
 
 sealed interface UiState<out T> {

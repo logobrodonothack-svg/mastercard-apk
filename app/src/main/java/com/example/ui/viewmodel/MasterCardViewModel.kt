@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.MusicTrackPlayer
+import com.example.audio.NotificationSoundPlayer
 import com.example.data.model.AppNotification
 import com.example.data.model.AvatarPreset
 import com.example.data.model.ChannelProfile
@@ -12,6 +13,7 @@ import com.example.data.model.ChatMessage
 import com.example.data.model.CommentItem
 import com.example.data.model.ConnectedSocialAccount
 import com.example.data.model.CreatorAccount
+import com.example.data.model.DeviceSession
 import com.example.data.model.DraftCarouselItem
 import com.example.data.model.MediaPost
 import com.example.data.model.MediaType
@@ -19,6 +21,8 @@ import com.example.data.model.MessageThread
 import com.example.data.model.MusicTrack
 import com.example.data.model.NotifType
 import com.example.data.model.NotificationSoundOption
+import com.example.data.model.SearchHistoryItem
+import com.example.data.model.SearchMode
 import com.example.data.model.SocialPlatform
 import com.example.data.model.UiState
 import com.example.data.model.UploadedMusicTrack
@@ -27,16 +31,19 @@ import com.example.data.repository.MasterCardRepository
 import com.example.notifications.AppNotificationHelper
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class MasterCardViewModel(
     private val repository: MasterCardRepository,
     val currentUserId: String,
@@ -44,17 +51,25 @@ class MasterCardViewModel(
     val initialDisplayName: String
 ) : ViewModel() {
 
+    private val _retryTrigger = MutableStateFlow(0)
+
+    fun retryAll() {
+        _retryTrigger.value += 1
+    }
+
     private fun <T> Flow<T>.toUiStateFlow(tagLabel: String): StateFlow<UiState<T>> =
-        this.map<T, UiState<T>> { UiState.Success(it) }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing $tagLabel", rootError)
-                emit(UiState.Error(rootError.localizedMessage ?: "Failed to load $tagLabel"))
-            }
+        _retryTrigger.flatMapLatest {
+            this.map<T, UiState<T>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing $tagLabel", rootError)
+                    emit(UiState.Error(rootError.localizedMessage ?: "Failed to load $tagLabel"))
+                }
+        }
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -92,6 +107,12 @@ class MasterCardViewModel(
 
     val notificationsState: StateFlow<UiState<List<AppNotification>>> =
         repository.observeNotifications(currentUserId).toUiStateFlow("notifications")
+
+    val searchHistoryState: StateFlow<UiState<List<SearchHistoryItem>>> =
+        repository.observeSearchHistory(currentUserId).toUiStateFlow("search history")
+
+    val devicesState: StateFlow<UiState<List<DeviceSession>>> =
+        repository.observeDevices(currentUserId).toUiStateFlow("devices")
 
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
@@ -159,6 +180,7 @@ class MasterCardViewModel(
         bio: String,
         avatarPreset: AvatarPreset,
         customPhotoData: String?,
+        coverImageData: String? = null,
         verified: Boolean,
         isNewAccount: Boolean = false,
         onComplete: () -> Unit = {}
@@ -173,6 +195,7 @@ class MasterCardViewModel(
                     bio = bio,
                     avatarPreset = avatarPreset,
                     customPhotoData = customPhotoData,
+                    coverImageData = coverImageData,
                     verified = verified
                 ).map { Unit }
             } else {
@@ -184,6 +207,7 @@ class MasterCardViewModel(
                     bio = bio,
                     avatarPreset = avatarPreset,
                     customPhotoData = customPhotoData,
+                    coverImageData = coverImageData,
                     verified = verified
                 )
             }
@@ -667,6 +691,92 @@ class MasterCardViewModel(
                 res.exceptionOrNull()?.localizedMessage ?: "Could not disconnect ${platform.displayName}"
             }
             _isSaving.value = false
+        }
+    }
+
+    fun saveSearchHistory(
+        query: String,
+        mode: SearchMode,
+        matchedPostId: String? = null,
+        thumbnailData: String? = null
+    ) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            repository.saveSearchHistory(
+                query = trimmed,
+                mode = mode,
+                matchedPostId = matchedPostId,
+                thumbnailData = thumbnailData
+            )
+        }
+    }
+
+    fun deleteSearchHistoryItem(historyId: String) {
+        viewModelScope.launch {
+            repository.deleteSearchHistoryItem(historyId)
+        }
+    }
+
+    fun deleteCreatorAccounts(accountIds: List<String>, onComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.deleteCreatorAccounts(accountIds)
+            if (res.isSuccess) {
+                val count = res.getOrDefault(0)
+                _feedbackMessage.value = if (count == 1) "Deleted 1 account" else "Deleted $count accounts"
+                onComplete()
+            } else {
+                _feedbackMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to delete selected accounts"
+            }
+            _isSaving.value = false
+        }
+    }
+
+    fun deleteMasterCardApp(context: Context, onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            MusicTrackPlayer.stop()
+            NotificationSoundPlayer.stop()
+            val res = repository.deleteMasterCardAppData(context)
+            _isSaving.value = false
+            if (res.isSuccess) {
+                onDeleted()
+            } else {
+                _feedbackMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to delete MasterCard App data"
+            }
+        }
+    }
+
+    fun registerCurrentDevice(context: Context) {
+        val deviceId = MasterCardRepository.getOrCreateStableDeviceId(context)
+        val (name, model, version) = MasterCardRepository.currentDeviceInfo()
+        viewModelScope.launch {
+            repository.registerOrRefreshDevice(
+                deviceId = deviceId,
+                deviceName = name,
+                deviceModel = model,
+                platformVersion = version
+            )
+        }
+    }
+
+    fun logOutDevice(
+        deviceId: String,
+        isCurrentDevice: Boolean,
+        onCurrentDeviceLoggedOut: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.logOutDevice(deviceId)
+            _isSaving.value = false
+            if (isCurrentDevice) {
+                onCurrentDeviceLoggedOut()
+            } else if (res.isSuccess) {
+                _feedbackMessage.value = "Device logged out"
+            } else {
+                _feedbackMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Could not log out device"
+            }
         }
     }
 

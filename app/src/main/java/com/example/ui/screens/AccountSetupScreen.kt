@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +28,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
@@ -54,8 +57,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +72,7 @@ import com.example.ui.components.MasterCardProfileAvatar
 import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.MasterCardAmber
 import com.example.ui.theme.MasterCardRed
+import com.example.ui.theme.ObsidianBlack
 import com.example.util.PhotoUtils
 import kotlinx.coroutines.launch
 
@@ -74,6 +81,7 @@ import kotlinx.coroutines.launch
 fun AccountSetupScreen(
     existingAccount: UserAccount?,
     initialBio: String = "",
+    initialCoverImageData: String? = null,
     defaultName: String,
     defaultEmail: String,
     isSaving: Boolean,
@@ -87,6 +95,7 @@ fun AccountSetupScreen(
         bio: String,
         avatarPreset: AvatarPreset,
         customPhotoData: String?,
+        coverImageData: String?,
         verified: Boolean
     ) -> Unit
 ) {
@@ -130,11 +139,18 @@ fun AccountSetupScreen(
     var customPhotoData by remember(existingAccount, isAddingNewAccount) {
         mutableStateOf(if (isAddingNewAccount) null else existingAccount?.customPhotoData)
     }
+    var coverImageData by remember(existingAccount, initialCoverImageData, isAddingNewAccount) {
+        mutableStateOf(
+            if (isAddingNewAccount) null
+            else existingAccount?.coverImageData ?: initialCoverImageData
+        )
+    }
     var verified by remember(existingAccount, isAddingNewAccount) {
         mutableStateOf(if (isAddingNewAccount) true else existingAccount?.verified ?: true)
     }
     var validationError by remember { mutableStateOf<String?>(null) }
     var isProcessingPhoto by remember { mutableStateOf(false) }
+    var isProcessingCover by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -151,6 +167,25 @@ fun AccountSetupScreen(
                         validationError = "Could not process selected photo. Please try another image."
                     }
                     isProcessingPhoto = false
+                }
+            }
+        }
+    )
+
+    val coverPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri ->
+            if (uri != null) {
+                isProcessingCover = true
+                scope.launch {
+                    val encoded = PhotoUtils.encodeFeedPhotoToDataUri(context, uri)
+                    if (encoded != null) {
+                        coverImageData = encoded
+                        validationError = null
+                    } else {
+                        validationError = "Could not process selected cover image. Please try another image."
+                    }
+                    isProcessingCover = false
                 }
             }
         }
@@ -336,6 +371,117 @@ fun AccountSetupScreen(
                 }
             }
 
+            // Channel Cover Image (Edit Channel -> Add Cover Image)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = MaterialTheme.shapes.large,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                val coverBitmap = remember(coverImageData) {
+                    PhotoUtils.decodeDataUriToBitmap(coverImageData)?.asImageBitmap()
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Channel Cover Image",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(132.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        ObsidianBlack,
+                                        MasterCardRed.copy(alpha = 0.82f),
+                                        MasterCardAmber.copy(alpha = 0.72f)
+                                    )
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (coverBitmap != null) {
+                            Image(
+                                bitmap = coverBitmap,
+                                contentDescription = "Channel Cover Image Preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(
+                                    imageVector = Icons.Filled.AddPhotoAlternate,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "Add a wide banner for your channel",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                        if (isProcessingCover) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                coverPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("pick_channel_cover_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AddPhotoAlternate,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (coverImageData == null) "Add Cover Image" else "Change Cover Image")
+                        }
+
+                        if (coverImageData != null) {
+                            OutlinedButton(
+                                onClick = { coverImageData = null },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("remove_channel_cover_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = "Remove cover image",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Account Details
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -425,12 +571,13 @@ fun AccountSetupScreen(
                                 bio.trim(),
                                 selectedPreset,
                                 customPhotoData,
+                                coverImageData,
                                 verified
                             )
                         }
                     }
                 },
-                enabled = !isSaving && !isProcessingPhoto,
+                enabled = !isSaving && !isProcessingPhoto && !isProcessingCover,
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MasterCardRed,
