@@ -357,3 +357,49 @@ test("Posts with music and Messages with music or caption media pass rules and i
       .collection("messages").doc("m_music").get()
   );
 });
+
+test("100-item Carousel posts with mentions/hashtags and owner activity batch deletes pass rules", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  const slideTypes100 = Array.from({ length: 100 }, (_, i) => (i % 5 === 0 ? "VIDEO" : "PHOTO"));
+  const slidePaths100 = Array.from({ length: 100 }, (_, i) => `/data/user/0/com.example/files/uploads/item_${i}`);
+
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("carousel_100").set({
+      ...validPostPayload(ALICE_UID, "ch_alice", "PHOTO", ts),
+      title: "Gallery @mastercard #travel #cityscape",
+      caption: "Featuring @alicestudio #photography #2026",
+      slideMediaTypes: slideTypes100,
+      slideLocalPaths: slidePaths100,
+      hashtags: ["#travel", "#cityscape", "#photography", "#2026"],
+      mentions: ["@mastercard", "@alicestudio"],
+    })
+  );
+
+  // Exceeding 100 carousel items must fail rules
+  const slideTypes101 = Array.from({ length: 101 }, () => "PHOTO");
+  const slidePaths101 = Array.from({ length: 101 }, (_, i) => `/tmp/item_${i}`);
+  await assertFails(
+    aliceDb.collection("posts").doc("carousel_101").set({
+      ...validPostPayload(ALICE_UID, "ch_alice", "PHOTO", ts),
+      slideMediaTypes: slideTypes101,
+      slideLocalPaths: slidePaths101,
+    })
+  );
+
+  // Mismatched slide array lengths must fail rules
+  await assertFails(
+    aliceDb.collection("posts").doc("carousel_mismatch").set({
+      ...validPostPayload(ALICE_UID, "ch_alice", "PHOTO", ts),
+      slideMediaTypes: ["PHOTO", "VIDEO"],
+      slideLocalPaths: ["/tmp/only_one"],
+    })
+  );
+
+  // Owner can delete in Your Activity, non-owner cannot
+  await assertFails(bobDb.collection("posts").doc("carousel_100").delete());
+  await assertSucceeds(aliceDb.collection("posts").doc("carousel_100").delete());
+});
+

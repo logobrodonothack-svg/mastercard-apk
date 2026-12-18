@@ -74,6 +74,43 @@ object PhotoUtils {
     suspend fun encodeFeedPhotoToDataUri(context: Context, uri: Uri): String? =
         encodeUriToDataUri(context, uri, maxDimensionPx = MAX_MEDIA_PX, maxChars = 210_000)
 
+    suspend fun saveFeedPhotoToFile(
+        context: Context,
+        uri: Uri,
+        maxDimensionPx: Int = 1080
+    ): String? = withContext(Dispatchers.IO) {
+        try {
+            val bitmap = decodeScaledBitmap(context, uri, maxDimensionPx) ?: return@withContext null
+            val uploadsDir = File(context.filesDir, "uploads").apply { mkdirs() }
+            val destFile = File(uploadsDir, "img_${UUID.randomUUID()}.jpg")
+            destFile.outputStream().use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 84, out)
+            }
+            destFile.absolutePath
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun decodeLocalImageFile(path: String?, maxDimensionPx: Int = 900): Bitmap? {
+        if (path.isNullOrBlank()) return null
+        val file = File(path)
+        if (!file.exists()) return null
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            var sample = 1
+            val maxSide = max(bounds.outWidth, bounds.outHeight)
+            while (maxSide / sample > maxDimensionPx * 2) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeFile(path, opts)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun processAudioUri(context: Context, uri: Uri): ProcessedAudioMedia =
         withContext(Dispatchers.IO) {
             var displayName = "track.mp3"

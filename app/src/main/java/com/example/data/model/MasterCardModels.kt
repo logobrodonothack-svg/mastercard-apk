@@ -288,6 +288,74 @@ object MusicCatalog {
         uploaded.firstOrNull { it.id == id } ?: tracks.firstOrNull { it.id == id }
 }
 
+data class DraftCarouselItem(
+    val id: String,
+    val mediaType: MediaType,
+    val localMediaPath: String?,
+    val previewThumbDataUri: String?,
+    val durationSeconds: Long = 0L
+)
+
+data class MediaSlide(
+    val mediaType: MediaType,
+    val localPath: String?,
+    val fallbackThumbDataUri: String? = null
+)
+
+object MentionHashtagUtils {
+    val MENTION_REGEX = Regex("@[A-Za-z0-9_.-]+")
+    val HASHTAG_REGEX = Regex("#[A-Za-z0-9_]+")
+    val TOKEN_REGEX = Regex("(@[A-Za-z0-9_.-]+|#[A-Za-z0-9_]+)")
+
+    val defaultTrendingHashtags: List<String> = listOf(
+        "#MasterCard",
+        "#Shorts",
+        "#Vlog",
+        "#PhotoCarousel",
+        "#Creators"
+    )
+
+    fun extractMentions(vararg texts: String): List<String> =
+        texts.asSequence()
+            .flatMap { text -> MENTION_REGEX.findAll(text).map { it.value } }
+            .distinctBy { it.lowercase() }
+            .take(30)
+            .toList()
+
+    fun extractHashtags(vararg texts: String): List<String> =
+        texts.asSequence()
+            .flatMap { text -> HASHTAG_REGEX.findAll(text).map { it.value } }
+            .distinctBy { it.lowercase() }
+            .take(30)
+            .toList()
+
+    fun appendToken(current: String, token: String, maxLen: Int): String {
+        val cleanToken = token.trim()
+        if (cleanToken.isEmpty()) return current
+        val activeAtPrefix = Regex(".*@[A-Za-z0-9_.-]*$")
+        val activeHashPrefix = Regex(".*#[A-Za-z0-9_]*$")
+        val replaced = when {
+            cleanToken.startsWith("@") && activeAtPrefix.matches(current) -> {
+                val idx = current.lastIndexOf('@')
+                current.substring(0, idx) + cleanToken + " "
+            }
+            cleanToken.startsWith("#") && activeHashPrefix.matches(current) -> {
+                val idx = current.lastIndexOf('#')
+                current.substring(0, idx) + cleanToken + " "
+            }
+            current.isBlank() -> "$cleanToken "
+            current.endsWith(" ") || current.endsWith("\n") -> "$current$cleanToken "
+            else -> "$current $cleanToken "
+        }
+        return replaced.take(maxLen)
+    }
+
+    fun activeAutocompletePrefix(text: String, prefixChar: Char): String? {
+        val tail = text.substringAfterLast(' ').substringAfterLast('\n')
+        return if (tail.startsWith(prefixChar)) tail else null
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class MediaPost(
@@ -308,11 +376,35 @@ data class MediaPost(
     val musicId: String? = null,
     val musicTitle: String? = null,
     val musicArtist: String? = null,
+    val slideMediaTypes: List<String> = emptyList(),
+    val slideLocalPaths: List<String> = emptyList(),
+    val hashtags: List<String> = emptyList(),
+    val mentions: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun resolvedMediaType(): MediaType = MediaType.fromRaw(mediaType)
     fun resolvedAuthorPreset(): AvatarPreset = AvatarPreset.fromRaw(authorAvatarPreset)
+    fun isCarousel(): Boolean = slideLocalPaths.size > 1 && slideMediaTypes.size == slideLocalPaths.size
+    fun resolvedSlides(): List<MediaSlide> {
+        if (slideLocalPaths.isNotEmpty() && slideLocalPaths.size == slideMediaTypes.size) {
+            return slideLocalPaths.indices.map { idx ->
+                MediaSlide(
+                    mediaType = MediaType.fromRaw(slideMediaTypes[idx]),
+                    localPath = slideLocalPaths[idx],
+                    fallbackThumbDataUri = if (idx == 0) thumbnailData else null
+                )
+            }
+        }
+        return listOf(
+            MediaSlide(
+                mediaType = resolvedMediaType(),
+                localPath = localMediaPath,
+                fallbackThumbDataUri = thumbnailData
+            )
+        )
+    }
+
     fun formattedMusic(): String? = when {
         musicId == "apt_rose_bruno" -> "ROSÉ Bruno Mars - APT"
         !musicArtist.isNullOrBlank() && !musicTitle.isNullOrBlank() -> "$musicArtist - $musicTitle"

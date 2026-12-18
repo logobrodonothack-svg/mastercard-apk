@@ -12,6 +12,7 @@ import com.example.data.model.ChatMessage
 import com.example.data.model.CommentItem
 import com.example.data.model.ConnectedSocialAccount
 import com.example.data.model.CreatorAccount
+import com.example.data.model.DraftCarouselItem
 import com.example.data.model.MediaPost
 import com.example.data.model.MediaType
 import com.example.data.model.MessageThread
@@ -267,6 +268,8 @@ class MasterCardViewModel(
         localMediaPath: String?,
         durationSeconds: Long,
         musicTrack: MusicTrack? = null,
+        slideMediaTypes: List<String> = emptyList(),
+        slideLocalPaths: List<String> = emptyList(),
         onComplete: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -279,12 +282,16 @@ class MasterCardViewModel(
                 thumbnailData = thumbnailData,
                 localMediaPath = localMediaPath,
                 durationSeconds = durationSeconds,
-                musicTrack = musicTrack
+                musicTrack = musicTrack,
+                slideMediaTypes = slideMediaTypes,
+                slideLocalPaths = slideLocalPaths
             )
             if (result.isSuccess) {
                 val postId = result.getOrNull()
                 val sound = account.resolvedSound()
-                val notifTitle = "${mediaType.displayName} Published"
+                val isCarousel = slideLocalPaths.size > 1
+                val notifTitle = if (isCarousel) "Carousel (${slideLocalPaths.size} items) Published"
+                else "${mediaType.displayName} Published"
                 val musicNote = musicTrack?.let { " with ${it.displayLabel}" }.orEmpty()
                 val notifBody = "\"${title.trim()}\"$musicNote is now live on ${account.fullName}'s channel."
                 repository.createNotification(
@@ -304,10 +311,60 @@ class MasterCardViewModel(
                         scope = viewModelScope
                     )
                 }
-                _feedbackMessage.value = "${mediaType.displayName} uploaded!"
+                _feedbackMessage.value = if (isCarousel) "Carousel (${slideLocalPaths.size} items) uploaded!"
+                else "${mediaType.displayName} uploaded!"
                 onComplete()
             } else {
                 _feedbackMessage.value = result.exceptionOrNull()?.localizedMessage ?: "Upload failed"
+            }
+            _isSaving.value = false
+        }
+    }
+
+    fun publishMultiplePosts(
+        context: Context,
+        account: UserAccount,
+        items: List<DraftCarouselItem>,
+        title: String,
+        caption: String,
+        musicTrack: MusicTrack? = null,
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.publishMultiplePosts(
+                account = account,
+                items = items,
+                title = title,
+                caption = caption,
+                musicTrack = musicTrack
+            )
+            if (result.isSuccess) {
+                val count = result.getOrDefault(emptyList()).size
+                val sound = account.resolvedSound()
+                val notifTitle = "$count Posts Published"
+                val notifBody = "Uploaded $count items under \"${title.trim()}\" to ${account.fullName}'s channel."
+                repository.createNotification(
+                    title = notifTitle,
+                    body = notifBody,
+                    notifType = NotifType.UPLOAD,
+                    soundName = sound.label,
+                    channelId = account.activeChannelId(),
+                    postId = result.getOrNull()?.firstOrNull()
+                )
+                if (account.pushNotificationsEnabled) {
+                    AppNotificationHelper.showPushNotification(
+                        context = context,
+                        title = notifTitle,
+                        body = notifBody,
+                        soundOption = sound,
+                        scope = viewModelScope
+                    )
+                }
+                _feedbackMessage.value = "Published $count posts!"
+                onComplete()
+            } else {
+                _feedbackMessage.value = result.exceptionOrNull()?.localizedMessage ?: "Multiple post upload failed"
             }
             _isSaving.value = false
         }
@@ -318,6 +375,21 @@ class MasterCardViewModel(
             val res = repository.deletePost(postId)
             _feedbackMessage.value = if (res.isSuccess) "Post deleted"
             else res.exceptionOrNull()?.localizedMessage ?: "Failed to delete post"
+        }
+    }
+
+    fun deletePosts(postIds: List<String>, onComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.deletePosts(postIds)
+            if (res.isSuccess) {
+                val count = res.getOrDefault(0)
+                _feedbackMessage.value = if (count == 1) "Deleted 1 post" else "Deleted $count posts"
+                onComplete()
+            } else {
+                _feedbackMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to delete selected posts"
+            }
+            _isSaving.value = false
         }
     }
 

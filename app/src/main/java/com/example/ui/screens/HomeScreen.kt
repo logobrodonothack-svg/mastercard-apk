@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AvatarPreset
+import com.example.data.model.ChannelProfile
 import com.example.data.model.CommentItem
 import com.example.data.model.MediaPost
 import com.example.data.model.MediaType
@@ -71,6 +72,7 @@ import com.example.ui.components.CommentRow
 import com.example.ui.components.MasterCardCirclesMark
 import com.example.ui.components.MasterCardProfileAvatar
 import com.example.ui.components.MediaPostVisual
+import com.example.ui.components.RichSocialText
 import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.MasterCardRed
 import kotlinx.coroutines.flow.Flow
@@ -81,6 +83,7 @@ import java.util.Locale
 fun HomeScreen(
     account: UserAccount?,
     postsState: UiState<List<MediaPost>>,
+    channels: List<ChannelProfile> = emptyList(),
     likedPostIds: Set<String>,
     uploadedTracks: List<MusicTrack> = emptyList(),
     unreadNotifCount: Int,
@@ -97,6 +100,16 @@ fun HomeScreen(
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
+    val resolveMentionChannelId: (String) -> String? = remember(channels) {
+        { token ->
+            val slug = token.trim().removePrefix("@").lowercase()
+            channels.firstOrNull { ch ->
+                ch.channelSlug().equals(slug, ignoreCase = true) ||
+                    ch.handle.removePrefix("@").equals(slug, ignoreCase = true)
+            }?.id
+        }
+    }
+
     val allPosts = (postsState as? UiState.Success)?.data.orEmpty()
     val filteredPosts = remember(allPosts, filterType, searchQuery) {
         allPosts.filter { post ->
@@ -104,7 +117,9 @@ fun HomeScreen(
             val matchesQuery = searchQuery.isBlank() ||
                 post.title.contains(searchQuery, ignoreCase = true) ||
                 post.caption.contains(searchQuery, ignoreCase = true) ||
-                post.authorName.contains(searchQuery, ignoreCase = true)
+                post.authorName.contains(searchQuery, ignoreCase = true) ||
+                post.hashtags.any { it.contains(searchQuery, ignoreCase = true) } ||
+                post.mentions.any { it.contains(searchQuery, ignoreCase = true) }
             matchesType && matchesQuery
         }
     }
@@ -295,6 +310,13 @@ fun HomeScreen(
                                 uploadedTracks = uploadedTracks,
                                 onOpenChannel = { onOpenChannel(post.channelId) },
                                 onOpenPost = { onOpenPost(post) },
+                                onMentionClick = { token ->
+                                    resolveMentionChannelId(token)?.let(onOpenChannel)
+                                },
+                                onHashtagClick = { tag ->
+                                    showSearch = true
+                                    searchQuery = tag
+                                },
                                 onToggleLike = { onToggleLike(post) },
                                 onOpenComments = { onOpenComments(post) },
                                 onDelete = { onDeletePost(post.id) }
@@ -318,6 +340,8 @@ fun FeedPostCard(
     musicEnabled: Boolean = true,
     onOpenChannel: () -> Unit,
     onOpenPost: (() -> Unit)? = null,
+    onMentionClick: ((String) -> Unit)? = null,
+    onHashtagClick: ((String) -> Unit)? = null,
     onToggleLike: () -> Unit,
     onOpenComments: () -> Unit,
     onDelete: () -> Unit
@@ -363,11 +387,13 @@ fun FeedPostCard(
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
+                        RichSocialText(
                             text = post.title,
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            onMentionClick = onMentionClick,
+                            onHashtagClick = onHashtagClick
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -419,12 +445,14 @@ fun FeedPostCard(
             }
 
             if (post.caption.isNotBlank()) {
-                Text(
+                RichSocialText(
                     text = post.caption,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    onMentionClick = onMentionClick,
+                    onHashtagClick = onHashtagClick
                 )
             }
 

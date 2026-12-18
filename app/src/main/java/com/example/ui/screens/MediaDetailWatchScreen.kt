@@ -61,12 +61,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.audio.MusicTrackPlayer
+import com.example.data.model.ChannelProfile
 import com.example.data.model.MediaPost
 import com.example.data.model.MediaType
 import com.example.data.model.MusicTrack
 import com.example.ui.components.MasterCardProfileAvatar
 import com.example.ui.components.MediaPostVisual
 import com.example.ui.components.MusicTrackBadge
+import com.example.ui.components.RichSocialText
 import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.MasterCardRed
 import com.example.ui.theme.ObsidianBlack
@@ -84,6 +86,7 @@ private enum class UpNextFilter(val label: String) {
 fun MediaDetailWatchScreen(
     post: MediaPost,
     allPosts: List<MediaPost>,
+    channels: List<ChannelProfile> = emptyList(),
     likedPostIds: Set<String>,
     subscribedChannelIds: Set<String>,
     uploadedTracks: List<MusicTrack> = emptyList(),
@@ -102,6 +105,16 @@ fun MediaDetailWatchScreen(
     val listState = rememberLazyListState()
     var expandCaption by remember(post.id) { mutableStateOf(false) }
     var upNextFilter by remember { mutableStateOf(UpNextFilter.ALL) }
+
+    val resolveMentionChannelId: (String) -> String? = remember(channels) {
+        { token ->
+            val slug = token.trim().removePrefix("@").lowercase()
+            channels.firstOrNull { ch ->
+                ch.channelSlug().equals(slug, ignoreCase = true) ||
+                    ch.handle.removePrefix("@").equals(slug, ignoreCase = true)
+            }?.id
+        }
+    }
 
     LaunchedEffect(post.id) {
         listState.animateScrollToItem(0)
@@ -223,10 +236,10 @@ fun MediaDetailWatchScreen(
                         .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
+                    RichSocialText(
                         text = post.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        onMentionClick = { token -> resolveMentionChannelId(token)?.let(onOpenChannel) }
                     )
 
                     Row(
@@ -260,9 +273,10 @@ fun MediaDetailWatchScreen(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
+                            RichSocialText(
                                 text = post.caption,
                                 style = MaterialTheme.typography.bodyMedium,
+                                onMentionClick = { token -> resolveMentionChannelId(token)?.let(onOpenChannel) },
                                 modifier = Modifier.padding(12.dp)
                             )
                         }
@@ -627,10 +641,9 @@ private fun UpNextMediaCard(
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
+                    RichSocialText(
                         text = post.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )

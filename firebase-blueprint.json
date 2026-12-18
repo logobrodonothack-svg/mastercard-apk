@@ -117,6 +117,10 @@
         "musicId": { "type": "string" },
         "musicTitle": { "type": "string" },
         "musicArtist": { "type": "string" },
+        "slideMediaTypes": { "type": "array", "items": { "type": "string", "enum": ["PHOTO", "VIDEO"] } },
+        "slideLocalPaths": { "type": "array", "items": { "type": "string" } },
+        "hashtags": { "type": "array", "items": { "type": "string" } },
+        "mentions": { "type": "array", "items": { "type": "string" } },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

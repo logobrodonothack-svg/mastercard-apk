@@ -517,7 +517,9 @@ class MasterCardRepository(
         thumbnailData: String?,
         localMediaPath: String?,
         durationSeconds: Long,
-        musicTrack: MusicTrack? = null
+        musicTrack: MusicTrack? = null,
+        slideMediaTypes: List<String> = emptyList(),
+        slideLocalPaths: List<String> = emptyList()
     ): Result<String> {
         var docPath = "posts"
         return try {
@@ -529,6 +531,15 @@ class MasterCardRepository(
             if (thumbnailData != null) {
                 require(thumbnailData.length <= 220_000) { "Media thumbnail too large." }
             }
+            require(slideMediaTypes.size <= 100 && slideLocalPaths.size <= 100) {
+                "Carousel supports up to 100 items."
+            }
+            require(slideMediaTypes.size == slideLocalPaths.size) {
+                "Carousel slides mismatch."
+            }
+
+            val hashtags = com.example.data.model.MentionHashtagUtils.extractHashtags(cleanTitle, cleanCaption)
+            val mentions = com.example.data.model.MentionHashtagUtils.extractMentions(cleanTitle, cleanCaption)
 
             val postRef = db.collection("posts").document()
             docPath = postRef.path
@@ -549,12 +560,86 @@ class MasterCardRepository(
                 "musicId" to musicTrack?.id,
                 "musicTitle" to musicTrack?.title,
                 "musicArtist" to musicTrack?.artist,
+                "slideMediaTypes" to slideMediaTypes.takeIf { it.isNotEmpty() },
+                "slideLocalPaths" to slideLocalPaths.takeIf { it.isNotEmpty() },
+                "hashtags" to hashtags.takeIf { it.isNotEmpty() },
+                "mentions" to mentions.takeIf { it.isNotEmpty() },
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
 
             postRef.set(payload).await()
             Result.success(postRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun publishMultiplePosts(
+        account: UserAccount,
+        items: List<com.example.data.model.DraftCarouselItem>,
+        title: String,
+        caption: String,
+        musicTrack: MusicTrack? = null
+    ): Result<List<String>> {
+        var docPath = "posts"
+        return try {
+            val uid = requireUserId()
+            require(items.isNotEmpty() && items.size <= 100) {
+                "Select between 1 and 100 items to publish."
+            }
+            val cleanTitle = title.trim()
+            val cleanCaption = caption.trim()
+            require(cleanTitle.length in 1..100) { "Title must be 1-100 characters." }
+            require(cleanCaption.length <= 400) { "Caption must be 400 characters or fewer." }
+
+            val hashtags = com.example.data.model.MentionHashtagUtils.extractHashtags(cleanTitle, cleanCaption)
+            val mentions = com.example.data.model.MentionHashtagUtils.extractMentions(cleanTitle, cleanCaption)
+            val createdIds = mutableListOf<String>()
+
+            items.chunked(450).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEachIndexed { idx, item ->
+                    val globalIndex = createdIds.size + idx + 1
+                    val numberedTitle = if (items.size > 1) {
+                        val suffix = " ($globalIndex/${items.size})"
+                        "${cleanTitle.take((100 - suffix.length).coerceAtLeast(1))}$suffix"
+                    } else {
+                        cleanTitle
+                    }
+                    val postRef = db.collection("posts").document()
+                    docPath = postRef.path
+                    val payload = mutableMapOf<String, Any?>(
+                        "userId" to uid,
+                        "channelId" to account.activeChannelId(),
+                        "authorName" to account.fullName.ifBlank { "MasterCard Creator" },
+                        "authorHandle" to account.handle.ifBlank { "@mastercard" },
+                        "authorAvatarPreset" to account.avatarPreset,
+                        "authorCustomPhotoData" to account.customPhotoData,
+                        "authorVerified" to account.verified,
+                        "mediaType" to item.mediaType.name,
+                        "title" to numberedTitle,
+                        "caption" to cleanCaption,
+                        "thumbnailData" to item.previewThumbDataUri?.takeIf { it.length <= 220_000 },
+                        "localMediaPath" to item.localMediaPath,
+                        "durationSeconds" to if (item.mediaType == MediaType.PHOTO) 0L else item.durationSeconds.coerceIn(1L, 3600L),
+                        "musicId" to musicTrack?.id,
+                        "musicTitle" to musicTrack?.title,
+                        "musicArtist" to musicTrack?.artist,
+                        "hashtags" to hashtags.takeIf { it.isNotEmpty() },
+                        "mentions" to mentions.takeIf { it.isNotEmpty() },
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ).filterValues { it != null }
+                    batch.set(postRef, payload)
+                    createdIds += postRef.id
+                }
+                batch.commit().await()
+            }
+            Result.success(createdIds)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -572,6 +657,30 @@ class MasterCardRepository(
             docPath = ref.path
             ref.delete().await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePosts(postIds: List<String>): Result<Int> {
+        var docPath = "posts"
+        return try {
+            requireUserId()
+            val cleanIds = postIds.filter { it.isNotBlank() }.distinct()
+            if (cleanIds.isEmpty()) return Result.success(0)
+            cleanIds.chunked(450).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { pid ->
+                    val ref = db.collection("posts").document(pid)
+                    docPath = ref.path
+                    batch.delete(ref)
+                }
+                batch.commit().await()
+            }
+            Result.success(cleanIds.size)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

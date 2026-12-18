@@ -21,14 +21,19 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PlayArrow
@@ -38,6 +43,7 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -63,6 +69,12 @@ import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -74,7 +86,9 @@ import com.example.audio.MusicTrackPlayer
 import com.example.data.model.AvatarPreset
 import com.example.data.model.CommentItem
 import com.example.data.model.MediaPost
+import com.example.data.model.MediaSlide
 import com.example.data.model.MediaType
+import com.example.data.model.MentionHashtagUtils
 import com.example.data.model.MusicCatalog
 import com.example.data.model.MusicTrack
 import com.example.ui.theme.MasterCardAmber
@@ -84,6 +98,7 @@ import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.VerifiedAzure
 import com.example.util.PhotoUtils
+import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -247,6 +262,67 @@ fun MasterCardProfileAvatar(
 }
 
 @Composable
+fun RichSocialText(
+    text: String,
+    style: TextStyle = MaterialTheme.typography.bodyMedium,
+    color: Color = LocalContentColor.current,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
+    onMentionClick: ((String) -> Unit)? = null,
+    onHashtagClick: ((String) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val mentionColor = VerifiedAzure
+    val hashtagColor = MasterCardOrange
+    val annotated = remember(text, onMentionClick, onHashtagClick) {
+        buildAnnotatedString {
+            var lastIndex = 0
+            MentionHashtagUtils.TOKEN_REGEX.findAll(text).forEach { match ->
+                if (match.range.first > lastIndex) {
+                    append(text.substring(lastIndex, match.range.first))
+                }
+                val token = match.value
+                val isMention = token.startsWith("@")
+                val tokenColor = if (isMention) mentionColor else hashtagColor
+                val spanStyle = SpanStyle(
+                    color = tokenColor,
+                    fontWeight = FontWeight.SemiBold
+                )
+                val clickHandler = if (isMention) onMentionClick else onHashtagClick
+                if (clickHandler != null) {
+                    pushLink(
+                        LinkAnnotation.Clickable(
+                            tag = token,
+                            styles = TextLinkStyles(style = spanStyle)
+                        ) {
+                            clickHandler(token)
+                        }
+                    )
+                    append(token)
+                    pop()
+                } else {
+                    pushStyle(spanStyle)
+                    append(token)
+                    pop()
+                }
+                lastIndex = match.range.last + 1
+            }
+            if (lastIndex < text.length) {
+                append(text.substring(lastIndex))
+            }
+        }
+    }
+
+    Text(
+        text = annotated,
+        style = style.copy(color = color),
+        maxLines = maxLines,
+        overflow = overflow,
+        modifier = modifier
+    )
+}
+
+@Composable
 fun MediaPostVisual(
     post: MediaPost,
     aspectRatio: Float = 16f / 9f,
@@ -257,11 +333,40 @@ fun MediaPostVisual(
 ) {
     val scope = rememberCoroutineScope()
     val playingMusicId by MusicTrackPlayer.playingTrackId.collectAsStateWithLifecycle()
-    val thumbBitmap = remember(post.thumbnailData) {
-        PhotoUtils.decodeDataUriToBitmap(post.thumbnailData)?.asImageBitmap()
-    }
     val type = post.resolvedMediaType()
     val isMusic = type == MediaType.MUSIC
+    val slides = remember(
+        post.id,
+        post.slideMediaTypes,
+        post.slideLocalPaths,
+        post.thumbnailData,
+        post.localMediaPath
+    ) {
+        post.resolvedSlides()
+    }
+
+    if (!isMusic && slides.size > 1) {
+        CarouselMediaPagerVisual(
+            postId = post.id,
+            title = post.title,
+            slides = slides,
+            aspectRatio = aspectRatio,
+            allowInlineVideoPlay = allowInlineVideoPlay,
+            cornerRadius = cornerRadius,
+            onContainerClick = onContainerClick,
+            modifier = modifier
+        )
+        return
+    }
+
+    val thumbBitmap = remember(post.thumbnailData, post.localMediaPath, type) {
+        PhotoUtils.decodeDataUriToBitmap(post.thumbnailData)?.asImageBitmap()
+            ?: if (type == MediaType.PHOTO) {
+                PhotoUtils.decodeLocalImageFile(post.localMediaPath, 900)?.asImageBitmap()
+            } else {
+                null
+            }
+    }
     val isVideo = type == MediaType.VIDEO || type == MediaType.SHORT
     val hasLocalVideo = remember(post.localMediaPath, isVideo) {
         isVideo && !post.localMediaPath.isNullOrBlank() && File(post.localMediaPath).exists()
@@ -433,6 +538,238 @@ fun MediaPostVisual(
                     color = Color.White,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CarouselMediaPagerVisual(
+    postId: String,
+    title: String,
+    slides: List<MediaSlide>,
+    aspectRatio: Float,
+    allowInlineVideoPlay: Boolean,
+    cornerRadius: Dp,
+    onContainerClick: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val scope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(pageCount = { slides.size })
+    var playingSlideIndex by remember(postId) { mutableStateOf<Int?>(null) }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(aspectRatio)
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(
+                Brush.linearGradient(listOf(Color(0xFF151822), Color(0xFF2B1318)))
+            )
+            .testTag("carousel_pager_$postId")
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize()
+        ) { pageIndex ->
+            val slide = slides[pageIndex]
+            val isSlideVideo = slide.mediaType == MediaType.VIDEO || slide.mediaType == MediaType.SHORT
+            val hasLocalFile = remember(slide.localPath) {
+                !slide.localPath.isNullOrBlank() && File(slide.localPath).exists()
+            }
+            val slideBitmap = remember(slide.localPath, slide.fallbackThumbDataUri, isSlideVideo) {
+                if (!isSlideVideo) {
+                    PhotoUtils.decodeLocalImageFile(slide.localPath, 900)?.asImageBitmap()
+                        ?: PhotoUtils.decodeDataUriToBitmap(slide.fallbackThumbDataUri)?.asImageBitmap()
+                } else {
+                    PhotoUtils.decodeDataUriToBitmap(slide.fallbackThumbDataUri)?.asImageBitmap()
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .let { base ->
+                        if (onContainerClick != null && playingSlideIndex != pageIndex) {
+                            base.clickable(onClick = onContainerClick)
+                        } else {
+                            base
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (isSlideVideo && playingSlideIndex == pageIndex && hasLocalFile) {
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                setVideoURI(Uri.fromFile(File(slide.localPath!!)))
+                                val controller = MediaController(ctx)
+                                controller.setAnchorView(this)
+                                setMediaController(controller)
+                                setOnCompletionListener { playingSlideIndex = null }
+                                start()
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    if (slideBitmap != null) {
+                        Image(
+                            bitmap = slideBitmap,
+                            contentDescription = "$title slide ${pageIndex + 1}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = if (isSlideVideo) Icons.Filled.Videocam else Icons.Filled.Photo,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "${slide.mediaType.displayName} ${pageIndex + 1} / ${slides.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
+
+                    if (isSlideVideo) {
+                        Surface(
+                            onClick = {
+                                if (allowInlineVideoPlay && hasLocalFile) {
+                                    playingSlideIndex = pageIndex
+                                } else {
+                                    onContainerClick?.invoke()
+                                }
+                            },
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)),
+                            modifier = Modifier.size(54.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = "Play Carousel Video",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Slide Counter Pill (1 / N)
+        Surface(
+            color = Color.Black.copy(alpha = 0.72f),
+            shape = RoundedCornerShape(50),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(10.dp)
+                .testTag("carousel_counter_$postId")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Collections,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = "${pagerState.currentPage + 1} / ${slides.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        // Prev / Next arrow controls for accessible non-swipe navigation
+        if (pagerState.currentPage > 0) {
+            IconButton(
+                onClick = {
+                    playingSlideIndex = null
+                    scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(4.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.56f),
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "Previous slide",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+        }
+        if (pagerState.currentPage < slides.lastIndex) {
+            IconButton(
+                onClick = {
+                    playingSlideIndex = null
+                    scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(4.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.56f),
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Next slide",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+        }
+
+        // Compact dot indicators (max 7 dots visible around active index)
+        val dotWindowStart = (pagerState.currentPage - 3).coerceIn(0, (slides.size - 7).coerceAtLeast(0))
+        val dotWindowEnd = (dotWindowStart + 7).coerceAtMost(slides.size)
+        Surface(
+            color = Color.Black.copy(alpha = 0.45f),
+            shape = RoundedCornerShape(50),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 10.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                for (dotIdx in dotWindowStart until dotWindowEnd) {
+                    val active = dotIdx == pagerState.currentPage
+                    Box(
+                        modifier = Modifier
+                            .size(if (active) 7.dp else 5.dp)
+                            .clip(CircleShape)
+                            .background(if (active) Color.White else Color.White.copy(alpha = 0.45f))
+                    )
+                }
             }
         }
     }

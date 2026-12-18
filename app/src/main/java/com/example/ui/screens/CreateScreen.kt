@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -73,6 +74,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audio.MusicTrackPlayer
+import com.example.data.model.ChannelProfile
+import com.example.data.model.DraftCarouselItem
 import com.example.data.model.MediaType
 import com.example.data.model.MusicCatalog
 import com.example.data.model.MusicTrack
@@ -87,10 +90,14 @@ import com.example.ui.theme.MasterCardRed
 import com.example.ui.theme.ObsidianBlack
 import com.example.util.PhotoUtils
 import kotlinx.coroutines.launch
+import java.util.UUID
+
+private const val MAX_MULTI_PICK_ITEMS = 100
 
 @Composable
 fun CreateScreen(
     account: UserAccount?,
+    channels: List<ChannelProfile> = emptyList(),
     isSaving: Boolean,
     initialMediaType: MediaType = MediaType.SHORT,
     uploadedTracks: List<MusicTrack> = emptyList(),
@@ -101,6 +108,14 @@ fun CreateScreen(
         thumbnailData: String?,
         localMediaPath: String?,
         durationSeconds: Long,
+        musicTrack: MusicTrack?,
+        slideMediaTypes: List<String>,
+        slideLocalPaths: List<String>
+    ) -> Unit,
+    onPublishMultiple: (
+        items: List<DraftCarouselItem>,
+        title: String,
+        caption: String,
         musicTrack: MusicTrack?
     ) -> Unit,
     onUploadMusicMp3: (
@@ -125,6 +140,8 @@ fun CreateScreen(
     var localMediaPath by remember { mutableStateOf<String?>(null) }
     var mp3FileName by remember { mutableStateOf<String?>(null) }
     var durationSeconds by remember { mutableLongStateOf(0L) }
+    var draftItems by remember { mutableStateOf<List<DraftCarouselItem>>(emptyList()) }
+    var multiPublishMode by remember { mutableStateOf(MultiPublishMode.CAROUSEL) }
     var selectedMusic by remember { mutableStateOf<MusicTrack?>(MusicCatalog.featuredAptTrack) }
     var showMusicSheet by remember { mutableStateOf(false) }
     var activeCameraMode by remember { mutableStateOf<CameraCaptureMode?>(null) }
@@ -142,11 +159,27 @@ fun CreateScreen(
             if (selectedType == MediaType.PHOTO || selectedType == MediaType.MUSIC) {
                 selectedType = MediaType.SHORT
             }
+            draftItems = emptyList()
             thumbnailData = processed.thumbnailDataUri
             localMediaPath = processed.localVideoPath
             mp3FileName = null
             durationSeconds = processed.durationSeconds
             errorMsg = null
+            isProcessingMedia = false
+        }
+    }
+
+    // Video-only custom thumbnail picker (does NOT overwrite selectedType or localMediaPath)
+    val handleVideoThumbnailUri: (Uri) -> Unit = { uri ->
+        isProcessingMedia = true
+        scope.launch {
+            val encoded = PhotoUtils.encodeFeedPhotoToDataUri(context, uri)
+            if (encoded != null) {
+                thumbnailData = encoded
+                errorMsg = null
+            } else {
+                errorMsg = "Could not load selected video thumbnail."
+            }
             isProcessingMedia = false
         }
     }
@@ -157,10 +190,20 @@ fun CreateScreen(
             val encoded = PhotoUtils.encodeFeedPhotoToDataUri(context, uri)
             if (encoded != null) {
                 if (selectedType != MediaType.MUSIC) {
+                    val savedPath = PhotoUtils.saveFeedPhotoToFile(context, uri)
                     selectedType = MediaType.PHOTO
-                    localMediaPath = null
+                    localMediaPath = savedPath
                     mp3FileName = null
                     durationSeconds = 0L
+                    draftItems = listOf(
+                        DraftCarouselItem(
+                            id = UUID.randomUUID().toString(),
+                            mediaType = MediaType.PHOTO,
+                            localMediaPath = savedPath,
+                            previewThumbDataUri = encoded,
+                            durationSeconds = 0L
+                        )
+                    )
                 }
                 thumbnailData = encoded
                 errorMsg = null
@@ -171,11 +214,74 @@ fun CreateScreen(
         }
     }
 
+    val handleMultipleUris: (List<Uri>) -> Unit = { uris ->
+        if (uris.isNotEmpty()) {
+            isProcessingMedia = true
+            scope.launch {
+                val remainingCapacity = (MAX_MULTI_PICK_ITEMS - draftItems.size).coerceAtLeast(0)
+                val targetUris = uris.take(remainingCapacity)
+                val added = mutableListOf<DraftCarouselItem>()
+                targetUris.forEachIndexed { idx, uri ->
+                    val mime = context.contentResolver.getType(uri).orEmpty()
+                    if (mime.startsWith("video/", ignoreCase = true)) {
+                        val vid = PhotoUtils.processVideoUri(context, uri)
+                        val needInlineThumb = draftItems.isEmpty() && idx == 0
+                        added += DraftCarouselItem(
+                            id = UUID.randomUUID().toString(),
+                            mediaType = MediaType.VIDEO,
+                            localMediaPath = vid.localVideoPath,
+                            previewThumbDataUri = vid.thumbnailDataUri?.takeIf { needInlineThumb || targetUris.size <= 12 },
+                            durationSeconds = vid.durationSeconds
+                        )
+                    } else {
+                        val localPath = PhotoUtils.saveFeedPhotoToFile(context, uri)
+                        val previewThumb = if ((draftItems.isEmpty() && idx == 0) || targetUris.size <= 12) {
+                            PhotoUtils.encodeFeedPhotoToDataUri(context, uri)
+                        } else {
+                            null
+                        }
+                        if (localPath != null || previewThumb != null) {
+                            added += DraftCarouselItem(
+                                id = UUID.randomUUID().toString(),
+                                mediaType = MediaType.PHOTO,
+                                localMediaPath = localPath,
+                                previewThumbDataUri = previewThumb,
+                                durationSeconds = 0L
+                            )
+                        }
+                    }
+                }
+                val combined = (draftItems + added).take(MAX_MULTI_PICK_ITEMS)
+                draftItems = combined
+                if (combined.size == 1) {
+                    val only = combined.first()
+                    selectedType = only.mediaType
+                    thumbnailData = only.previewThumbDataUri
+                    localMediaPath = only.localMediaPath
+                    durationSeconds = only.durationSeconds
+                } else if (combined.size > 1) {
+                    val first = combined.first()
+                    selectedType = if (combined.all { it.mediaType == MediaType.VIDEO }) MediaType.VIDEO else MediaType.PHOTO
+                    thumbnailData = first.previewThumbDataUri
+                    localMediaPath = first.localMediaPath
+                    durationSeconds = combined.sumOf { it.durationSeconds }.coerceAtMost(3600L)
+                }
+                errorMsg = if (uris.size > remainingCapacity) {
+                    "Added $remainingCapacity items (maximum $MAX_MULTI_PICK_ITEMS items)."
+                } else {
+                    null
+                }
+                isProcessingMedia = false
+            }
+        }
+    }
+
     val handleAudioUri: (Uri) -> Unit = { uri ->
         isProcessingMedia = true
         scope.launch {
             val processed = PhotoUtils.processAudioUri(context, uri)
             selectedType = MediaType.MUSIC
+            draftItems = emptyList()
             localMediaPath = processed.localAudioPath
             mp3FileName = processed.fileName
             durationSeconds = processed.durationSeconds.coerceAtLeast(15L)
@@ -202,9 +308,19 @@ fun CreateScreen(
         onResult = { uri -> if (uri != null) handlePhotoOrCoverUri(uri) }
     )
 
+    val videoThumbnailPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri -> if (uri != null) handleVideoThumbnailUri(uri) }
+    )
+
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
         onResult = { uri -> if (uri != null) handleVideoUri(uri) }
+    )
+
+    val multiVisualPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = MAX_MULTI_PICK_ITEMS),
+        onResult = { uris -> handleMultipleUris(uris) }
     )
 
     val mp3PickerLauncher = rememberLauncherForActivityResult(
@@ -212,8 +328,13 @@ fun CreateScreen(
         onResult = { uri -> if (uri != null) handleAudioUri(uri) }
     )
 
-    val previewBitmap = remember(thumbnailData) {
+    val previewBitmap = remember(thumbnailData, localMediaPath, selectedType) {
         PhotoUtils.decodeDataUriToBitmap(thumbnailData)?.asImageBitmap()
+            ?: if (selectedType == MediaType.PHOTO) {
+                PhotoUtils.decodeLocalImageFile(localMediaPath, 720)?.asImageBitmap()
+            } else {
+                null
+            }
     }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -227,18 +348,22 @@ fun CreateScreen(
             item {
                 Column {
                     Text(
-                        text = when (selectedType) {
-                            MediaType.SHORT -> "Upload Short"
-                            MediaType.MUSIC -> "Upload Music MP3"
-                            MediaType.PHOTO -> "Upload Photo"
-                            MediaType.VIDEO -> "Upload Video"
+                        text = when {
+                            draftItems.size > 1 && multiPublishMode == MultiPublishMode.CAROUSEL ->
+                                "Create Carousel (${draftItems.size})"
+                            draftItems.size > 1 ->
+                                "Add Multiple Posts (${draftItems.size})"
+                            selectedType == MediaType.SHORT -> "Upload Short"
+                            selectedType == MediaType.MUSIC -> "Upload Music MP3"
+                            selectedType == MediaType.PHOTO -> "Upload Photo"
+                            else -> "Upload Video"
                         },
                         style = MaterialTheme.typography.headlineMedium
                     )
                     Text(
                         text = when (selectedType) {
                             MediaType.MUSIC -> "Pick an MP3 track, add Cover Image, and publish to Home & /u/channel/"
-                            else -> "Camera + Add Music (ROSÉ Bruno Mars - APT) for ${account?.channelRoutePath() ?: "/u/channel/"}"
+                            else -> "Select up to 100 Photos/Videos, create Carousels, or add Video Thumbnails with @mentions & #hashtags"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -259,12 +384,13 @@ fun CreateScreen(
                             onClick = {
                                 MusicTrackPlayer.stop()
                                 selectedType = type
-                                if (type == MediaType.PHOTO) {
-                                    localMediaPath = null
+                                if (type == MediaType.MUSIC) {
+                                    draftItems = emptyList()
+                                } else {
                                     mp3FileName = null
-                                    durationSeconds = 0L
-                                } else if (type != MediaType.MUSIC) {
-                                    mp3FileName = null
+                                    if (type == MediaType.PHOTO && draftItems.size <= 1) {
+                                        durationSeconds = 0L
+                                    }
                                 }
                             },
                             label = {
@@ -519,7 +645,32 @@ fun CreateScreen(
                     }
                 }
 
-                // Gallery Picker Row: Pick Video / Pick Photo
+                // Multi-select Photos/Videos (up to 100 items) for Carousel or Multiple Posts
+                item {
+                    OutlinedButton(
+                        onClick = {
+                            multiVisualPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("create_pick_multiple_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Collections,
+                            contentDescription = null,
+                            tint = MasterCardRed,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Pick Photos/Videos (Up to 100 • Carousel / Batch)")
+                    }
+                }
+
+                // Single Gallery Picker Row: Pick Video / Pick Photo
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -558,6 +709,87 @@ fun CreateScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Pick Photo")
                         }
+                    }
+                }
+
+                // Video-Only Custom Thumbnail Button (Hidden for Shorts, Photos & Multi-item Carousel)
+                if (selectedType == MediaType.VIDEO && draftItems.size <= 1) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    videoThumbnailPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("create_add_video_thumbnail_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Image,
+                                    contentDescription = null,
+                                    tint = MasterCardRed,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (thumbnailData != null) "Change Video Thumbnail" else "Add Video Thumbnail",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (thumbnailData != null) {
+                                IconButton(
+                                    onClick = { thumbnailData = null },
+                                    modifier = Modifier.testTag("create_clear_video_thumbnail_button")
+                                ) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Remove Video Thumbnail")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Selected Multiple Items / Carousel Strip & Publish Mode Toggle
+                if (draftItems.isNotEmpty()) {
+                    item {
+                        MultiMediaSelectionCard(
+                            items = draftItems,
+                            publishMode = multiPublishMode,
+                            maxItems = MAX_MULTI_PICK_ITEMS,
+                            onSelectPublishMode = { multiPublishMode = it },
+                            onAddMoreClicked = {
+                                multiVisualPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                )
+                            },
+                            onRemoveItem = { removeId ->
+                                val next = draftItems.filterNot { it.id == removeId }
+                                draftItems = next
+                                if (next.isEmpty()) {
+                                    thumbnailData = null
+                                    localMediaPath = null
+                                    durationSeconds = 0L
+                                } else {
+                                    val first = next.first()
+                                    thumbnailData = first.previewThumbDataUri
+                                    localMediaPath = first.localMediaPath
+                                }
+                            },
+                            onClearAll = {
+                                draftItems = emptyList()
+                                thumbnailData = null
+                                localMediaPath = null
+                                durationSeconds = 0L
+                            }
+                        )
                     }
                 }
 
@@ -634,7 +866,7 @@ fun CreateScreen(
                     }
                 }
 
-                // Media Preview Card
+                // Single Media Preview Card
                 item {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -665,9 +897,16 @@ fun CreateScreen(
                                             .align(Alignment.BottomEnd)
                                             .padding(10.dp)
                                     ) {
+                                        val pillText = when {
+                                            draftItems.size > 1 && multiPublishMode == MultiPublishMode.CAROUSEL ->
+                                                "CAROUSEL • ${draftItems.size} ITEMS"
+                                            draftItems.size > 1 ->
+                                                "BATCH • ${draftItems.size} POSTS"
+                                            selectedType == MediaType.PHOTO -> "PHOTO READY"
+                                            else -> "${selectedType.displayName.uppercase()} • ${formatDuration(durationSeconds)}"
+                                        }
                                         Text(
-                                            text = if (selectedType == MediaType.PHOTO) "PHOTO READY"
-                                            else "${selectedType.displayName.uppercase()} • ${formatDuration(durationSeconds)}",
+                                            text = pillText,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = Color.White,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -684,7 +923,7 @@ fun CreateScreen(
                                         )
                                         Spacer(Modifier.height(8.dp))
                                         Text(
-                                            text = "Open Camera or Pick Video / Photo above",
+                                            text = "Pick Photos/Videos (up to 100) or use Camera above",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -696,22 +935,37 @@ fun CreateScreen(
                 }
             }
 
+            // Title + Title @Mentions & #Hashtags Assist
             item {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it.take(100) },
-                    label = { Text(if (selectedType == MediaType.MUSIC) "Track Title" else "Title") },
-                    placeholder = {
-                        Text(
-                            if (selectedType == MediaType.MUSIC) "Enter song or beat title"
-                            else "Give your ${selectedType.displayName.lowercase()} a title"
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it.take(100) },
+                        label = { Text(if (selectedType == MediaType.MUSIC) "Track Title" else "Title") },
+                        placeholder = {
+                            Text(
+                                if (selectedType == MediaType.MUSIC) "Enter song or beat title"
+                                else "Add title, @mentions, or #hashtags..."
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("create_title_input")
+                    )
+
+                    if (selectedType != MediaType.MUSIC) {
+                        MentionHashtagAssistBar(
+                            fieldLabel = "Title",
+                            text = title,
+                            maxLength = 100,
+                            channels = channels,
+                            ownHandle = account?.handle,
+                            testTagPrefix = "title",
+                            onTextChange = { title = it }
                         )
-                    },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("create_title_input")
-                )
+                    }
+                }
             }
 
             if (selectedType == MediaType.MUSIC) {
@@ -729,17 +983,32 @@ fun CreateScreen(
                 }
             }
 
+            // Description + Description @Mentions & #Hashtags Assist
             item {
-                OutlinedTextField(
-                    value = caption,
-                    onValueChange = { caption = it.take(400) },
-                    label = { Text("Caption / Description") },
-                    placeholder = { Text("Add details for viewers...") },
-                    maxLines = 4,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("create_caption_input")
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = caption,
+                        onValueChange = { caption = it.take(400) },
+                        label = { Text("Description") },
+                        placeholder = { Text("Write a description with @mentions and #hashtags...") },
+                        maxLines = 4,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("create_caption_input")
+                    )
+
+                    if (selectedType != MediaType.MUSIC) {
+                        MentionHashtagAssistBar(
+                            fieldLabel = "Description",
+                            text = caption,
+                            maxLength = 400,
+                            channels = channels,
+                            ownHandle = account?.handle,
+                            testTagPrefix = "description",
+                            onTextChange = { caption = it }
+                        )
+                    }
+                }
             }
 
             if (errorMsg != null) {
@@ -773,6 +1042,28 @@ fun CreateScreen(
                                     mp3FileName ?: "track.mp3",
                                     durationSeconds.coerceAtLeast(15L)
                                 )
+                            } else if (draftItems.size > 1 && multiPublishMode == MultiPublishMode.MULTIPLE_POSTS) {
+                                onPublishMultiple(
+                                    draftItems,
+                                    cleanTitle,
+                                    caption.trim(),
+                                    selectedMusic
+                                )
+                            } else if (draftItems.size > 1 && multiPublishMode == MultiPublishMode.CAROUSEL) {
+                                val slideTypes = draftItems.map { it.mediaType.name }
+                                val slidePaths = draftItems.map { it.localMediaPath.orEmpty() }
+                                val firstThumb = thumbnailData ?: draftItems.firstOrNull()?.previewThumbDataUri
+                                onPublish(
+                                    if (draftItems.all { it.mediaType == MediaType.VIDEO }) MediaType.VIDEO else MediaType.PHOTO,
+                                    cleanTitle,
+                                    caption.trim(),
+                                    firstThumb,
+                                    draftItems.firstOrNull()?.localMediaPath,
+                                    draftItems.sumOf { it.durationSeconds }.coerceIn(0L, 3600L),
+                                    selectedMusic,
+                                    slideTypes,
+                                    slidePaths
+                                )
                             } else {
                                 onPublish(
                                     selectedType,
@@ -781,7 +1072,9 @@ fun CreateScreen(
                                     thumbnailData,
                                     localMediaPath,
                                     if (selectedType == MediaType.PHOTO) 0L else durationSeconds.coerceAtLeast(15L),
-                                    selectedMusic
+                                    selectedMusic,
+                                    emptyList(),
+                                    emptyList()
                                 )
                             }
                             title = ""
@@ -790,6 +1083,7 @@ fun CreateScreen(
                             localMediaPath = null
                             mp3FileName = null
                             durationSeconds = 0L
+                            draftItems = emptyList()
                             selectedMusic = MusicCatalog.featuredAptTrack
                         }
                     },
@@ -811,8 +1105,16 @@ fun CreateScreen(
                             strokeWidth = 2.5.dp
                         )
                     } else {
+                        val buttonText = when {
+                            selectedType == MediaType.MUSIC -> "Upload Music MP3"
+                            draftItems.size > 1 && multiPublishMode == MultiPublishMode.CAROUSEL ->
+                                "Publish Carousel (${draftItems.size} Items)"
+                            draftItems.size > 1 ->
+                                "Publish ${draftItems.size} Posts"
+                            else -> "Publish ${selectedType.displayName}"
+                        }
                         Text(
-                            text = if (selectedType == MediaType.MUSIC) "Upload Music MP3" else "Publish ${selectedType.displayName}",
+                            text = buttonText,
                             style = MaterialTheme.typography.titleMedium
                         )
                     }

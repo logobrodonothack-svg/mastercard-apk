@@ -128,6 +128,10 @@ service cloud.firestore {
              (!('musicId' in data) || (data.musicId is string && data.musicId.size() <= 80)) &&
              (!('musicTitle' in data) || (data.musicTitle is string && data.musicTitle.size() <= 120)) &&
              (!('musicArtist' in data) || (data.musicArtist is string && data.musicArtist.size() <= 120)) &&
+             (!('slideMediaTypes' in data) || (data.slideMediaTypes is list && data.slideMediaTypes.size() <= 100)) &&
+             (!('slideLocalPaths' in data) || (data.slideLocalPaths is list && data.slideLocalPaths.size() <= 100 && (!('slideMediaTypes' in data) || data.slideLocalPaths.size() == data.slideMediaTypes.size()))) &&
+             (!('hashtags' in data) || (data.hashtags is list && data.hashtags.size() <= 30)) &&
+             (!('mentions' in data) || (data.mentions is list && data.mentions.size() <= 30)) &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp;
     }
@@ -483,6 +487,7 @@ service cloud.firestore {
                          'mediaType', 'title', 'caption', 'thumbnailData',
                          'localMediaPath', 'durationSeconds',
                          'musicId', 'musicTitle', 'musicArtist',
+                         'slideMediaTypes', 'slideLocalPaths', 'hashtags', 'mentions',
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
@@ -497,7 +502,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'title', 'caption', 'updatedAt'
+                         'title', 'caption', 'hashtags', 'mentions', 'updatedAt'
                        ]);
 
       allow delete: if isSignedIn() && isValidId(postId) && existing().userId == request.auth.uid;

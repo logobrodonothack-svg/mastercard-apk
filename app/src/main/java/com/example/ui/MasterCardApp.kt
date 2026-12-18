@@ -82,6 +82,7 @@ import com.example.ui.screens.PostCommentsBottomSheet
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ShortsScreen
 import com.example.ui.screens.SwitchAccountScreen
+import com.example.ui.screens.YourActivityScreen
 import com.example.ui.viewmodel.MasterCardViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -255,6 +256,7 @@ private fun AuthenticatedMasterCardShell(
     var openChannelId by remember { mutableStateOf<String?>(null) }
     var watchPostId by remember { mutableStateOf<String?>(null) }
     var showConnectedAccounts by remember { mutableStateOf(false) }
+    var showYourActivity by remember { mutableStateOf(false) }
     var showSwitchAccount by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showNotifications by remember { mutableStateOf(false) }
@@ -375,6 +377,22 @@ private fun AuthenticatedMasterCardShell(
                     }
                 )
             }
+            showYourActivity -> {
+                YourActivityScreen(
+                    allPosts = allPosts,
+                    currentUserId = currentUserId,
+                    isSaving = isSaving,
+                    onBack = { showYourActivity = false },
+                    onDeleteSelected = { ids, onDone ->
+                        viewModel.deletePosts(ids, onComplete = onDone)
+                    },
+                    onOpenPost = { post ->
+                        showYourActivity = false
+                        showSettings = false
+                        watchPostId = post.id
+                    }
+                )
+            }
             showSettings -> {
                 SettingsScreen(
                     account = account,
@@ -383,6 +401,7 @@ private fun AuthenticatedMasterCardShell(
                     onSendTestNotification = { viewModel.sendTestNotification(context, account) },
                     onEditProfile = { isEditingAccount = true },
                     onOpenConnectedAccounts = { showConnectedAccounts = true },
+                    onOpenYourActivity = { showYourActivity = true },
                     onSignOut = onSignOut
                 )
             }
@@ -428,6 +447,7 @@ private fun AuthenticatedMasterCardShell(
                     MediaDetailWatchScreen(
                         post = activeWatchPost,
                         allPosts = allPosts,
+                        channels = channels,
                         likedPostIds = likedIds,
                         subscribedChannelIds = subscribedIds,
                         uploadedTracks = uploadedTracks,
@@ -582,6 +602,7 @@ private fun AuthenticatedMasterCardShell(
                                     MasterCardTab.HOME -> HomeScreen(
                                         account = account,
                                         postsState = postsState,
+                                        channels = channels,
                                         likedPostIds = likedIds,
                                         uploadedTracks = uploadedTracks,
                                         unreadNotifCount = unreadNotifCount,
@@ -614,10 +635,11 @@ private fun AuthenticatedMasterCardShell(
                                     )
                                     MasterCardTab.CREATE -> CreateScreen(
                                         account = account,
+                                        channels = channels,
                                         isSaving = isSaving,
                                         initialMediaType = createInitialMediaType,
                                         uploadedTracks = uploadedTracks,
-                                        onPublish = { mediaType, title, caption, thumbData, localPath, durationSec, musicTrack ->
+                                        onPublish = { mediaType, title, caption, thumbData, localPath, durationSec, musicTrack, slideTypes, slidePaths ->
                                             viewModel.publishMediaPost(
                                                 context = context,
                                                 account = account,
@@ -627,6 +649,19 @@ private fun AuthenticatedMasterCardShell(
                                                 thumbnailData = thumbData,
                                                 localMediaPath = localPath,
                                                 durationSeconds = durationSec,
+                                                musicTrack = musicTrack,
+                                                slideMediaTypes = slideTypes,
+                                                slideLocalPaths = slidePaths,
+                                                onComplete = { currentTab = MasterCardTab.HOME }
+                                            )
+                                        },
+                                        onPublishMultiple = { items, title, caption, musicTrack ->
+                                            viewModel.publishMultiplePosts(
+                                                context = context,
+                                                account = account,
+                                                items = items,
+                                                title = title,
+                                                caption = caption,
                                                 musicTrack = musicTrack,
                                                 onComplete = { currentTab = MasterCardTab.HOME }
                                             )
