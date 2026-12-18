@@ -75,6 +75,7 @@ import com.example.ui.screens.ConnectedAccountsScreen
 import com.example.ui.screens.CreateScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.MediaDetailWatchScreen
 import com.example.ui.screens.MessagesScreen
 import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.PostCommentsBottomSheet
@@ -252,6 +253,7 @@ private fun AuthenticatedMasterCardShell(
     var isEditingAccount by remember { mutableStateOf(false) }
     var isAddingNewAccount by remember { mutableStateOf(false) }
     var openChannelId by remember { mutableStateOf<String?>(null) }
+    var watchPostId by remember { mutableStateOf<String?>(null) }
     var showConnectedAccounts by remember { mutableStateOf(false) }
     var showSwitchAccount by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -418,6 +420,43 @@ private fun AuthenticatedMasterCardShell(
                     onDeleteNotification = viewModel::deleteNotification
                 )
             }
+            watchPostId != null -> {
+                val activeWatchPost = allPosts.firstOrNull { it.id == watchPostId }
+                if (activeWatchPost == null) {
+                    LaunchedEffect(watchPostId) { watchPostId = null }
+                } else {
+                    MediaDetailWatchScreen(
+                        post = activeWatchPost,
+                        allPosts = allPosts,
+                        likedPostIds = likedIds,
+                        subscribedChannelIds = subscribedIds,
+                        uploadedTracks = uploadedTracks,
+                        onSelectPost = { nextPost -> watchPostId = nextPost.id },
+                        onBack = { watchPostId = null },
+                        onOpenChannel = { chId ->
+                            watchPostId = null
+                            openChannelId = chId
+                        },
+                        onToggleSubscribe = { target ->
+                            viewModel.toggleSubscribeChannel(
+                                channelId = target.channelId,
+                                channelName = target.authorName,
+                                currentlySubscribed = target.channelId in subscribedIds
+                            )
+                        },
+                        onToggleLike = { target ->
+                            viewModel.toggleLikePost(target.id, target.id in likedIds)
+                        },
+                        onOpenComments = { target -> commentsPost = target },
+                        onOpenCreate = {
+                            watchPostId = null
+                            openChannelId = null
+                            createInitialMediaType = MediaType.VIDEO
+                            currentTab = MasterCardTab.CREATE
+                        }
+                    )
+                }
+            }
             openChannelId != null -> {
                 val targetChannelId = openChannelId.orEmpty()
                 val channelProfile = channels.firstOrNull { it.id == targetChannelId }
@@ -440,6 +479,7 @@ private fun AuthenticatedMasterCardShell(
                     onBack = { openChannelId = null },
                     onEditChannel = { isEditingAccount = true },
                     onOpenConnectedAccounts = { showConnectedAccounts = true },
+                    onOpenPost = { post -> watchPostId = post.id },
                     onToggleSubscribe = { ch ->
                         viewModel.toggleSubscribeChannel(
                             channelId = ch.id,
@@ -552,6 +592,7 @@ private fun AuthenticatedMasterCardShell(
                                             createInitialMediaType = MediaType.VIDEO
                                             currentTab = MasterCardTab.CREATE
                                         },
+                                        onOpenPost = { post -> watchPostId = post.id },
                                         onToggleLike = { post ->
                                             viewModel.toggleLikePost(post.id, post.id in likedIds)
                                         },
@@ -646,6 +687,7 @@ private fun AuthenticatedMasterCardShell(
                                         unreadNotifCount = unreadNotifCount,
                                         currentUserId = currentUserId,
                                         onOpenChannel = { channelId -> openChannelId = channelId },
+                                        onOpenPost = { post -> watchPostId = post.id },
                                         onOpenConnectedAccounts = { showConnectedAccounts = true },
                                         onOpenSwitchAccount = { showSwitchAccount = true },
                                         onOpenSettings = { showSettings = true },

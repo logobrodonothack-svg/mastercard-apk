@@ -251,6 +251,8 @@ fun MediaPostVisual(
     post: MediaPost,
     aspectRatio: Float = 16f / 9f,
     allowInlineVideoPlay: Boolean = true,
+    cornerRadius: Dp = 16.dp,
+    onContainerClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
@@ -273,7 +275,14 @@ fun MediaPostVisual(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(aspectRatio)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(cornerRadius))
+            .let { base ->
+                if (onContainerClick != null && !(isVideo && isPlayingLocalVideo)) {
+                    base.clickable(onClick = onContainerClick)
+                } else {
+                    base
+                }
+            }
             .background(
                 if (isMusic) {
                     Brush.linearGradient(
@@ -370,6 +379,7 @@ fun MediaPostVisual(
                 Surface(
                     onClick = {
                         if (hasLocalVideo) isPlayingLocalVideo = true
+                        else onContainerClick?.invoke()
                     },
                     shape = CircleShape,
                     color = Color.Black.copy(alpha = 0.62f),
@@ -382,6 +392,22 @@ fun MediaPostVisual(
                             contentDescription = "Play Video",
                             tint = Color.White,
                             modifier = Modifier.size(32.dp)
+                        )
+                    }
+                }
+            } else if (isVideo) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.62f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                    modifier = Modifier.size(52.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = "Open Video",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
                         )
                     }
                 }

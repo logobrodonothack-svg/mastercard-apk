@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -87,6 +88,7 @@ fun HomeScreen(
     onOpenNotifications: () -> Unit,
     onOpenChannel: (String) -> Unit,
     onOpenCreate: () -> Unit,
+    onOpenPost: (MediaPost) -> Unit = {},
     onToggleLike: (MediaPost) -> Unit,
     onOpenComments: (MediaPost) -> Unit,
     onDeletePost: (String) -> Unit
@@ -292,6 +294,7 @@ fun HomeScreen(
                                 isOwner = post.userId == currentUserId,
                                 uploadedTracks = uploadedTracks,
                                 onOpenChannel = { onOpenChannel(post.channelId) },
+                                onOpenPost = { onOpenPost(post) },
                                 onToggleLike = { onToggleLike(post) },
                                 onOpenComments = { onOpenComments(post) },
                                 onDelete = { onDeletePost(post.id) }
@@ -312,7 +315,9 @@ fun FeedPostCard(
     isLiked: Boolean,
     isOwner: Boolean,
     uploadedTracks: List<MusicTrack> = emptyList(),
+    musicEnabled: Boolean = true,
     onOpenChannel: () -> Unit,
+    onOpenPost: (() -> Unit)? = null,
     onToggleLike: () -> Unit,
     onOpenComments: () -> Unit,
     onDelete: () -> Unit
@@ -333,7 +338,11 @@ fun FeedPostCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            MediaPostVisual(post = post)
+            MediaPostVisual(
+                post = post,
+                allowInlineVideoPlay = onOpenPost == null,
+                onContainerClick = onOpenPost
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -395,7 +404,7 @@ fun FeedPostCard(
             }
 
             val musicLabel = post.formattedMusic()
-            if (musicLabel != null) {
+            if (musicEnabled && musicLabel != null) {
                 val matchedTrack = remember(post.musicId, uploadedTracks) {
                     uploadedTracks.firstOrNull { it.id == post.musicId }
                 }
@@ -421,7 +430,7 @@ fun FeedPostCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 TextButton(onClick = onToggleLike) {
                     Icon(
@@ -430,7 +439,7 @@ fun FeedPostCard(
                         tint = if (isLiked) MasterCardRed else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(if (isLiked) "Liked" else "Like")
                 }
 
@@ -443,8 +452,24 @@ fun FeedPostCard(
                         contentDescription = "Comments",
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text("Comments")
+                }
+
+                if (onOpenPost != null && post.resolvedMediaType() != MediaType.MUSIC) {
+                    TextButton(
+                        onClick = onOpenPost,
+                        modifier = Modifier.testTag("open_post_up_next_${post.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SkipNext,
+                            contentDescription = "Up Next",
+                            tint = MasterCardRed,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Up Next")
+                    }
                 }
             }
         }

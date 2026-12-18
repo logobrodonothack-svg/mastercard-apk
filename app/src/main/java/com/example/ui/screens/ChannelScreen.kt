@@ -10,7 +10,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.MusicOff
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AssistChip
@@ -80,11 +80,11 @@ import com.example.ui.theme.MasterCardRed
 import com.example.ui.theme.ObsidianBlack
 import kotlinx.coroutines.flow.Flow
 
-private enum class ChannelTab(val label: String) {
+private enum class ChannelTab(val label: String, val enabled: Boolean = true) {
     HOME("Home"),
     VIDEOS("Videos"),
     PHOTOS("Photos"),
-    MUSIC("Music"),
+    MUSIC("Music", enabled = false),
     COMMENTS("Comments")
 }
 
@@ -102,6 +102,7 @@ fun ChannelScreen(
     onBack: () -> Unit,
     onEditChannel: () -> Unit,
     onOpenConnectedAccounts: () -> Unit,
+    onOpenPost: (MediaPost) -> Unit = {},
     onToggleSubscribe: (ChannelProfile) -> Unit,
     onToggleLike: (MediaPost) -> Unit,
     onOpenPostComments: (MediaPost) -> Unit,
@@ -121,7 +122,7 @@ fun ChannelScreen(
         id = channelId,
         displayName = "MasterCard Creator",
         handle = "@mastercard",
-        bio = "Videos, Shorts, Photos & Music on MasterCard",
+        bio = "Videos, Shorts & Photos on MasterCard",
         avatarPreset = AvatarPreset.MASTERCARD_EMBLEM.name,
         verified = true
     )
@@ -129,17 +130,18 @@ fun ChannelScreen(
     val channelRoutePath = remember(resolvedChannel) { resolvedChannel.channelRoutePath() }
     val channelShareUrl = remember(channelRoutePath) { "https://mastercard.app$channelRoutePath" }
 
-    val videosAndShorts = remember(channelPosts) {
-        channelPosts.filter {
+    // Music is disabled on Channel Page: show Videos, Shorts & Photos only
+    val visibleChannelPosts = remember(channelPosts) {
+        channelPosts.filter { it.resolvedMediaType() != MediaType.MUSIC }
+    }
+    val videosAndShorts = remember(visibleChannelPosts) {
+        visibleChannelPosts.filter {
             val t = it.resolvedMediaType()
             t == MediaType.VIDEO || t == MediaType.SHORT
         }
     }
-    val photos = remember(channelPosts) {
-        channelPosts.filter { it.resolvedMediaType() == MediaType.PHOTO }
-    }
-    val musicPosts = remember(channelPosts) {
-        channelPosts.filter { it.resolvedMediaType() == MediaType.MUSIC }
+    val photos = remember(visibleChannelPosts) {
+        visibleChannelPosts.filter { it.resolvedMediaType() == MediaType.PHOTO }
     }
 
     Box(
@@ -230,7 +232,7 @@ fun ChannelScreen(
                                 }
                             }
                             Text(
-                                text = "${resolvedChannel.handle} • ${videosAndShorts.size} videos • ${photos.size} photos • ${musicPosts.size} music",
+                                text = "${resolvedChannel.handle} • ${videosAndShorts.size} videos • ${photos.size} photos • Music disabled",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -376,7 +378,7 @@ fun ChannelScreen(
                 }
             }
 
-            // 5 Channel Tabs: Home | Videos | Photos | Music | Comments
+            // Channel Tabs: Home | Videos | Photos | Music (Disabled) | Comments
             item {
                 ScrollableTabRow(
                     selectedTabIndex = selectedTabIndex,
@@ -385,8 +387,29 @@ fun ChannelScreen(
                     ChannelTab.entries.forEachIndexed { idx, tab ->
                         Tab(
                             selected = selectedTabIndex == idx,
-                            onClick = { selectedTabIndex = idx },
-                            text = { Text(tab.label) },
+                            enabled = tab.enabled,
+                            onClick = {
+                                if (tab.enabled) selectedTabIndex = idx
+                            },
+                            text = {
+                                if (tab == ChannelTab.MUSIC) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Filled.MusicOff,
+                                            contentDescription = "Music disabled",
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = "Music",
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                        )
+                                    }
+                                } else {
+                                    Text(tab.label)
+                                }
+                            },
                             modifier = Modifier.testTag("channel_tab_${tab.name.lowercase()}")
                         )
                     }
@@ -395,19 +418,21 @@ fun ChannelScreen(
 
             when (ChannelTab.entries[selectedTabIndex]) {
                 ChannelTab.HOME -> {
-                    if (channelPosts.isEmpty()) {
+                    if (visibleChannelPosts.isEmpty()) {
                         item {
-                            ChannelEmptyCard("No uploads on this channel yet.")
+                            ChannelEmptyCard("No videos or photos on this channel yet.")
                         }
                     } else {
-                        items(channelPosts, key = { "ch_home_${it.id}" }) { post ->
+                        items(visibleChannelPosts, key = { "ch_home_${it.id}" }) { post ->
                             Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                                 FeedPostCard(
                                     post = post,
                                     isLiked = post.id in likedPostIds,
                                     isOwner = isOwner,
                                     uploadedTracks = uploadedTracks,
+                                    musicEnabled = false,
                                     onOpenChannel = {},
+                                    onOpenPost = { onOpenPost(post) },
                                     onToggleLike = { onToggleLike(post) },
                                     onOpenComments = { onOpenPostComments(post) },
                                     onDelete = { onDeletePost(post.id) }
@@ -427,7 +452,9 @@ fun ChannelScreen(
                                     isLiked = post.id in likedPostIds,
                                     isOwner = isOwner,
                                     uploadedTracks = uploadedTracks,
+                                    musicEnabled = false,
                                     onOpenChannel = {},
+                                    onOpenPost = { onOpenPost(post) },
                                     onToggleLike = { onToggleLike(post) },
                                     onOpenComments = { onOpenPostComments(post) },
                                     onDelete = { onDeletePost(post.id) }
@@ -447,7 +474,9 @@ fun ChannelScreen(
                                     isLiked = post.id in likedPostIds,
                                     isOwner = isOwner,
                                     uploadedTracks = uploadedTracks,
+                                    musicEnabled = false,
                                     onOpenChannel = {},
+                                    onOpenPost = { onOpenPost(post) },
                                     onToggleLike = { onToggleLike(post) },
                                     onOpenComments = { onOpenPostComments(post) },
                                     onDelete = { onDeletePost(post.id) }
@@ -457,23 +486,8 @@ fun ChannelScreen(
                     }
                 }
                 ChannelTab.MUSIC -> {
-                    if (musicPosts.isEmpty()) {
-                        item { ChannelEmptyCard("No Music MP3 uploads yet. Upload an MP3 with Cover Image in Create!") }
-                    } else {
-                        items(musicPosts, key = { "ch_music_${it.id}" }) { post ->
-                            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                FeedPostCard(
-                                    post = post,
-                                    isLiked = post.id in likedPostIds,
-                                    isOwner = isOwner,
-                                    uploadedTracks = uploadedTracks,
-                                    onOpenChannel = {},
-                                    onToggleLike = { onToggleLike(post) },
-                                    onOpenComments = { onOpenPostComments(post) },
-                                    onDelete = { onDeletePost(post.id) }
-                                )
-                            }
-                        }
+                    item {
+                        ChannelEmptyCard("Music is disabled on Channel Page.")
                     }
                 }
                 ChannelTab.COMMENTS -> {

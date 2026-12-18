@@ -65,6 +65,7 @@ fun LibraryScreen(
     unreadNotifCount: Int,
     currentUserId: String,
     onOpenChannel: (String) -> Unit,
+    onOpenPost: (MediaPost) -> Unit = {},
     onOpenConnectedAccounts: () -> Unit,
     onOpenSwitchAccount: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -263,6 +264,7 @@ fun LibraryScreen(
                         isOwner = post.userId == currentUserId,
                         uploadedTracks = uploadedTracks,
                         onOpenChannel = { onOpenChannel(post.channelId) },
+                        onOpenPost = { onOpenPost(post) },
                         onToggleLike = { onToggleLike(post) },
                         onOpenComments = { onOpenComments(post) },
                         onDelete = { onDeletePost(post.id) }
@@ -283,12 +285,17 @@ fun LibraryScreen(
                 }
                 items(likedPosts.take(4), key = { "liked_${it.id}" }) { post ->
                     Card(
+                        onClick = { onOpenPost(post) },
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         shape = MaterialTheme.shapes.medium,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            MediaPostVisual(post = post)
+                            MediaPostVisual(
+                                post = post,
+                                allowInlineVideoPlay = false,
+                                onContainerClick = { onOpenPost(post) }
+                            )
                             Spacer(Modifier.height(8.dp))
                             Text(post.title, style = MaterialTheme.typography.titleMedium)
                         }
