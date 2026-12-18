@@ -4,11 +4,13 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.MusicTrackPlayer
 import com.example.data.model.AppNotification
 import com.example.data.model.AvatarPreset
 import com.example.data.model.ChannelProfile
 import com.example.data.model.ChatMessage
 import com.example.data.model.CommentItem
+import com.example.data.model.ConnectedSocialAccount
 import com.example.data.model.CreatorAccount
 import com.example.data.model.MediaPost
 import com.example.data.model.MediaType
@@ -16,7 +18,9 @@ import com.example.data.model.MessageThread
 import com.example.data.model.MusicTrack
 import com.example.data.model.NotifType
 import com.example.data.model.NotificationSoundOption
+import com.example.data.model.SocialPlatform
 import com.example.data.model.UiState
+import com.example.data.model.UploadedMusicTrack
 import com.example.data.model.UserAccount
 import com.example.data.repository.MasterCardRepository
 import com.example.notifications.AppNotificationHelper
@@ -67,6 +71,14 @@ class MasterCardViewModel(
 
     val channelsState: StateFlow<UiState<List<ChannelProfile>>> =
         repository.observeChannels(currentUserId).toUiStateFlow("channels")
+
+    val uploadedMusicState: StateFlow<UiState<List<UploadedMusicTrack>>> =
+        repository.observeMusicTracks(currentUserId)
+            .map { list ->
+                MusicTrackPlayer.registerCustomTracks(list.map { it.toMusicTrack() })
+                list
+            }
+            .toUiStateFlow("music")
 
     val likedPostIdsState: StateFlow<UiState<Set<String>>> =
         repository.observeLikedPostIds(currentUserId).toUiStateFlow("likes")
@@ -124,6 +136,18 @@ class MasterCardViewModel(
                 if (firestoreError == null && error is CancellationException) throw error
                 val rootError = firestoreError ?: error
                 emit(UiState.Error(rootError.localizedMessage ?: "Failed to load messages"))
+            }
+
+    fun observeConnectedAccounts(channelId: String): Flow<UiState<List<ConnectedSocialAccount>>> =
+        repository.observeConnectedAccounts(channelId)
+            .map<List<ConnectedSocialAccount>, UiState<List<ConnectedSocialAccount>>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                emit(UiState.Error(rootError.localizedMessage ?: "Failed to load connected accounts"))
             }
 
     fun saveAccountProfile(
@@ -458,6 +482,119 @@ class MasterCardViewModel(
     fun deleteNotification(notifId: String) {
         viewModelScope.launch {
             repository.deleteNotification(notifId)
+        }
+    }
+
+    fun uploadMusicMp3(
+        context: Context,
+        account: UserAccount,
+        title: String,
+        artist: String,
+        caption: String,
+        coverImageData: String?,
+        localAudioPath: String?,
+        fileName: String,
+        durationSeconds: Long,
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val trackRes = repository.uploadMusicTrack(
+                account = account,
+                title = title,
+                artist = artist,
+                coverImageData = coverImageData,
+                localAudioPath = localAudioPath,
+                fileName = fileName,
+                durationSeconds = durationSeconds
+            )
+            if (trackRes.isSuccess) {
+                val track = trackRes.getOrThrow().toMusicTrack()
+                MusicTrackPlayer.registerCustomTracks(listOf(track))
+                val postRes = repository.publishPost(
+                    account = account,
+                    mediaType = MediaType.MUSIC,
+                    title = title,
+                    caption = caption.ifBlank { "${track.displayLabel} • MP3" },
+                    thumbnailData = coverImageData,
+                    localMediaPath = localAudioPath,
+                    durationSeconds = durationSeconds,
+                    musicTrack = track
+                )
+                if (postRes.isSuccess) {
+                    val sound = account.resolvedSound()
+                    val notifTitle = "Music MP3 Uploaded"
+                    val notifBody = "\"${track.displayLabel}\" is live on ${account.channelRoutePath()}."
+                    repository.createNotification(
+                        title = notifTitle,
+                        body = notifBody,
+                        notifType = NotifType.UPLOAD,
+                        soundName = sound.label,
+                        channelId = account.activeChannelId(),
+                        postId = postRes.getOrNull()
+                    )
+                    if (account.pushNotificationsEnabled) {
+                        AppNotificationHelper.showPushNotification(
+                            context = context,
+                            title = notifTitle,
+                            body = notifBody,
+                            soundOption = sound,
+                            scope = viewModelScope
+                        )
+                    }
+                    _feedbackMessage.value = "Music MP3 published with cover!"
+                    onComplete()
+                } else {
+                    _feedbackMessage.value = postRes.exceptionOrNull()?.localizedMessage ?: "Failed to publish music post"
+                }
+            } else {
+                _feedbackMessage.value = trackRes.exceptionOrNull()?.localizedMessage ?: "Failed to upload MP3"
+            }
+            _isSaving.value = false
+        }
+    }
+
+    fun connectSocialAccount(
+        account: UserAccount,
+        platform: SocialPlatform,
+        accountHandle: String,
+        profileUrl: String
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val channelId = account.activeChannelId()
+            val res = repository.connectSocialAccount(
+                channelId = channelId,
+                platform = platform,
+                accountHandle = accountHandle,
+                profileUrl = profileUrl
+            )
+            if (res.isSuccess) {
+                repository.createNotification(
+                    title = "${platform.displayName} Connected",
+                    body = "Linked ${platform.normalizeHandle(accountHandle)} to ${account.channelRoutePath()}",
+                    notifType = NotifType.ACCOUNT,
+                    soundName = account.resolvedSound().label,
+                    channelId = channelId
+                )
+                _feedbackMessage.value = "${platform.displayName} account connected"
+            } else {
+                _feedbackMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Could not connect ${platform.displayName}"
+            }
+            _isSaving.value = false
+        }
+    }
+
+    fun disconnectSocialAccount(channelId: String, platform: SocialPlatform) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.disconnectSocialAccount(channelId, platform)
+            _feedbackMessage.value = if (res.isSuccess) {
+                "${platform.displayName} disconnected"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Could not disconnect ${platform.displayName}"
+            }
+            _isSaving.value = false
         }
     }
 

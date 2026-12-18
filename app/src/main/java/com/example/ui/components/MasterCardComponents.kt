@@ -21,21 +21,26 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -248,14 +253,21 @@ fun MediaPostVisual(
     allowInlineVideoPlay: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val scope = rememberCoroutineScope()
+    val playingMusicId by MusicTrackPlayer.playingTrackId.collectAsStateWithLifecycle()
     val thumbBitmap = remember(post.thumbnailData) {
         PhotoUtils.decodeDataUriToBitmap(post.thumbnailData)?.asImageBitmap()
     }
-    val isVideo = post.resolvedMediaType() != MediaType.PHOTO
-    val hasLocalVideo = remember(post.localMediaPath) {
-        !post.localMediaPath.isNullOrBlank() && File(post.localMediaPath).exists()
+    val type = post.resolvedMediaType()
+    val isMusic = type == MediaType.MUSIC
+    val isVideo = type == MediaType.VIDEO || type == MediaType.SHORT
+    val hasLocalVideo = remember(post.localMediaPath, isVideo) {
+        isVideo && !post.localMediaPath.isNullOrBlank() && File(post.localMediaPath).exists()
     }
     var isPlayingLocalVideo by remember(post.id) { mutableStateOf(false) }
+
+    val musicTrackKey = post.musicId ?: post.id
+    val isPlayingThisMusic = isMusic && playingMusicId == musicTrackKey
 
     Box(
         modifier = modifier
@@ -263,9 +275,15 @@ fun MediaPostVisual(
             .aspectRatio(aspectRatio)
             .clip(RoundedCornerShape(16.dp))
             .background(
-                Brush.linearGradient(
-                    listOf(Color(0xFF151822), Color(0xFF2B1318))
-                )
+                if (isMusic) {
+                    Brush.linearGradient(
+                        listOf(ObsidianBlack, MasterCardRed.copy(alpha = 0.65f), MasterCardAmber.copy(alpha = 0.45f))
+                    )
+                } else {
+                    Brush.linearGradient(
+                        listOf(Color(0xFF151822), Color(0xFF2B1318))
+                    )
+                }
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -291,24 +309,64 @@ fun MediaPostVisual(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+                if (isMusic) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.32f))
+                    )
+                }
             } else {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
-                        imageVector = if (isVideo) Icons.Filled.Videocam else Icons.Filled.Photo,
+                        imageVector = when {
+                            isMusic -> Icons.Filled.AudioFile
+                            isVideo -> Icons.Filled.Videocam
+                            else -> Icons.Filled.Photo
+                        },
                         contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.65f),
-                        modifier = Modifier.size(44.dp)
+                        tint = if (isMusic) MasterCardAmber else Color.White.copy(alpha = 0.65f),
+                        modifier = Modifier.size(48.dp)
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = post.resolvedMediaType().displayName,
+                        text = if (isMusic) "MP3 AUDIO" else type.displayName,
                         style = MaterialTheme.typography.labelLarge,
-                        color = Color.White.copy(alpha = 0.72f)
+                        color = Color.White.copy(alpha = 0.85f)
                     )
                 }
             }
 
-            if (isVideo && allowInlineVideoPlay) {
+            if (isMusic) {
+                Surface(
+                    onClick = {
+                        if (isPlayingThisMusic) {
+                            MusicTrackPlayer.stop()
+                        } else {
+                            MusicTrackPlayer.play(
+                                trackId = musicTrackKey,
+                                scope = scope,
+                                localAudioPath = post.localMediaPath
+                            )
+                        }
+                    },
+                    shape = CircleShape,
+                    color = if (isPlayingThisMusic) MasterCardRed else Color.Black.copy(alpha = 0.7f),
+                    border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .size(60.dp)
+                        .testTag("music_post_play_${post.id}")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isPlayingThisMusic) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                            contentDescription = if (isPlayingThisMusic) "Stop Music MP3" else "Play Music MP3",
+                            tint = Color.White,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                }
+            } else if (isVideo && allowInlineVideoPlay) {
                 Surface(
                     onClick = {
                         if (hasLocalVideo) isPlayingLocalVideo = true
@@ -331,16 +389,17 @@ fun MediaPostVisual(
 
             // Type & duration pill
             Surface(
-                color = Color.Black.copy(alpha = 0.72f),
+                color = Color.Black.copy(alpha = 0.74f),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(10.dp)
             ) {
-                val badgeText = when (post.resolvedMediaType()) {
+                val badgeText = when (type) {
                     MediaType.PHOTO -> "PHOTO"
                     MediaType.SHORT -> "SHORT • ${formatDuration(post.durationSeconds)}"
                     MediaType.VIDEO -> formatDuration(post.durationSeconds)
+                    MediaType.MUSIC -> "MP3 • ${formatDuration(post.durationSeconds)}"
                 }
                 Text(
                     text = badgeText,
@@ -457,19 +516,24 @@ fun MusicTrackBadge(
     musicId: String?,
     musicLabel: String,
     modifier: Modifier = Modifier,
-    darkSurface: Boolean = false
+    darkSurface: Boolean = false,
+    coverImageData: String? = null,
+    localAudioPath: String? = null
 ) {
     val scope = rememberCoroutineScope()
     val playingId by MusicTrackPlayer.playingTrackId.collectAsStateWithLifecycle()
     val resolvedId = musicId ?: "apt_rose_bruno"
     val isPlaying = playingId == resolvedId
+    val coverBitmap = remember(coverImageData) {
+        PhotoUtils.decodeDataUriToBitmap(coverImageData)?.asImageBitmap()
+    }
 
     Surface(
         onClick = {
             if (isPlaying) {
                 MusicTrackPlayer.stop()
             } else {
-                MusicTrackPlayer.play(resolvedId, scope)
+                MusicTrackPlayer.play(resolvedId, scope, localAudioPath)
             }
         },
         color = if (darkSurface) Color.Black.copy(alpha = 0.62f)
@@ -484,9 +548,20 @@ fun MusicTrackBadge(
         modifier = modifier.testTag("music_track_badge_$resolvedId")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (coverBitmap != null) {
+                Image(
+                    bitmap = coverBitmap,
+                    contentDescription = musicLabel,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                )
+                Spacer(Modifier.width(6.dp))
+            }
             Icon(
                 imageVector = if (isPlaying) Icons.Filled.Stop else Icons.Filled.MusicNote,
                 contentDescription = if (isPlaying) "Stop Music" else "Play Music",
@@ -510,11 +585,16 @@ fun MusicTrackBadge(
 @Composable
 fun MusicPickerBottomSheet(
     selectedTrack: MusicTrack?,
+    uploadedTracks: List<MusicTrack> = emptyList(),
+    onUploadMp3Clicked: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onSelectTrack: (MusicTrack?) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val playingId by MusicTrackPlayer.playingTrackId.collectAsStateWithLifecycle()
+    val allTracks = remember(uploadedTracks) {
+        uploadedTracks + MusicCatalog.tracks
+    }
 
     DisposableEffect(Unit) {
         onDispose { MusicTrackPlayer.stop() }
@@ -524,6 +604,7 @@ fun MusicPickerBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -532,10 +613,10 @@ fun MusicPickerBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text("Add Music", style = MaterialTheme.typography.headlineMedium)
                     Text(
-                        text = "Tap preview or attach a track",
+                        text = "Preview, pick catalog tracks, or upload an MP3",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -547,9 +628,35 @@ fun MusicPickerBottomSheet(
                 }
             }
 
-            MusicCatalog.tracks.forEach { track ->
+            if (onUploadMp3Clicked != null) {
+                OutlinedButton(
+                    onClick = {
+                        MusicTrackPlayer.stop()
+                        onUploadMp3Clicked()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("music_picker_upload_mp3_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.UploadFile,
+                        contentDescription = null,
+                        tint = MasterCardRed,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Upload Music MP3 & Add Cover Image")
+                }
+            }
+
+            allTracks.forEach { track ->
                 val isSelected = selectedTrack?.id == track.id
                 val isPlaying = playingId == track.id
+                val coverBmp = remember(track.coverImageData) {
+                    PhotoUtils.decodeDataUriToBitmap(track.coverImageData)?.asImageBitmap()
+                }
                 Surface(
                     onClick = {
                         MusicTrackPlayer.stop()
@@ -572,18 +679,30 @@ fun MusicPickerBottomSheet(
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            color = if (track.id == "apt_rose_bruno") MasterCardRed else MasterCardAmber,
-                            shape = CircleShape,
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.MusicNote,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                        if (coverBmp != null) {
+                            Image(
+                                bitmap = coverBmp,
+                                contentDescription = track.displayLabel,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
+                        } else {
+                            Surface(
+                                color = if (track.id == "apt_rose_bruno" || track.isUploadedMp3) MasterCardRed
+                                else MasterCardAmber,
+                                shape = CircleShape,
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (track.isUploadedMp3) Icons.Filled.AudioFile else Icons.Filled.MusicNote,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
                         }
                         Spacer(Modifier.width(12.dp))
@@ -595,7 +714,11 @@ fun MusicPickerBottomSheet(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${track.artist} • ${track.durationLabel}",
+                                text = if (track.isUploadedMp3) {
+                                    "${track.artist} • MP3 • ${track.durationLabel}"
+                                } else {
+                                    "${track.artist} • ${track.durationLabel}"
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -625,4 +748,3 @@ fun MusicPickerBottomSheet(
         }
     }
 }
-

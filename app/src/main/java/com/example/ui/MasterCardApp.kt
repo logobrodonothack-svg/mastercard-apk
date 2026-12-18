@@ -71,6 +71,7 @@ import com.example.ui.auth.AuthScreen
 import com.example.ui.components.MasterCardCirclesMark
 import com.example.ui.screens.AccountSetupScreen
 import com.example.ui.screens.ChannelScreen
+import com.example.ui.screens.ConnectedAccountsScreen
 import com.example.ui.screens.CreateScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
@@ -85,6 +86,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.flowOf
 
 private enum class MasterCardTab(
     val label: String,
@@ -105,7 +107,10 @@ private enum class MasterCardTab(
 }
 
 @Composable
-fun AppNavigation() {
+fun AppNavigation(
+    initialChannelSlug: String? = null,
+    onConsumeDeepLink: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -159,6 +164,8 @@ fun AppNavigation() {
                 currentUserId = uid,
                 initialEmail = user.email.orEmpty(),
                 initialDisplayName = user.displayName.orEmpty(),
+                initialChannelSlug = initialChannelSlug,
+                onConsumeDeepLink = onConsumeDeepLink,
                 onSignOut = {
                     signOutUser(
                         credentialManager = credentialManager,
@@ -176,6 +183,8 @@ private fun AuthenticatedMasterCardShell(
     currentUserId: String,
     initialEmail: String,
     initialDisplayName: String,
+    initialChannelSlug: String?,
+    onConsumeDeepLink: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -202,6 +211,7 @@ private fun AuthenticatedMasterCardShell(
     val creatorAccountsState by viewModel.creatorAccountsState.collectAsStateWithLifecycle()
     val postsState by viewModel.postsState.collectAsStateWithLifecycle()
     val channelsState by viewModel.channelsState.collectAsStateWithLifecycle()
+    val uploadedMusicState by viewModel.uploadedMusicState.collectAsStateWithLifecycle()
     val likedPostIdsState by viewModel.likedPostIdsState.collectAsStateWithLifecycle()
     val subscribedChannelIdsState by viewModel.subscribedChannelIdsState.collectAsStateWithLifecycle()
     val threadsState by viewModel.threadsState.collectAsStateWithLifecycle()
@@ -219,20 +229,45 @@ private fun AuthenticatedMasterCardShell(
     val account = (accountState as? UiState.Success)?.data
     val allPosts = (postsState as? UiState.Success)?.data.orEmpty()
     val channels = (channelsState as? UiState.Success)?.data.orEmpty()
+    val uploadedTracks = remember(uploadedMusicState) {
+        (uploadedMusicState as? UiState.Success)?.data?.map { it.toMusicTrack() }.orEmpty()
+    }
     val likedIds = (likedPostIdsState as? UiState.Success)?.data.orEmpty()
     val subscribedIds = (subscribedChannelIdsState as? UiState.Success)?.data.orEmpty()
     val allNotifications = (notificationsState as? UiState.Success)?.data.orEmpty()
     val unreadNotifCount = remember(allNotifications) { allNotifications.count { !it.read } }
+
+    val activeChannelId = account?.activeChannelId().orEmpty()
+    val activeConnectedAccountsFlow = remember(activeChannelId, viewModel) {
+        if (activeChannelId.isNotBlank()) viewModel.observeConnectedAccounts(activeChannelId)
+        else flowOf(UiState.Success(emptyList()))
+    }
+    val activeConnectedState by activeConnectedAccountsFlow.collectAsStateWithLifecycle(
+        initialValue = UiState.Success(emptyList())
+    )
+    val connectedAccountsCount = (activeConnectedState as? UiState.Success)?.data?.size ?: 0
 
     var currentTab by remember { mutableStateOf(MasterCardTab.HOME) }
     var createInitialMediaType by remember { mutableStateOf(MediaType.SHORT) }
     var isEditingAccount by remember { mutableStateOf(false) }
     var isAddingNewAccount by remember { mutableStateOf(false) }
     var openChannelId by remember { mutableStateOf<String?>(null) }
+    var showConnectedAccounts by remember { mutableStateOf(false) }
     var showSwitchAccount by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showNotifications by remember { mutableStateOf(false) }
     var commentsPost by remember { mutableStateOf<MediaPost?>(null) }
+
+    LaunchedEffect(initialChannelSlug, channels, account) {
+        val slug = initialChannelSlug?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val readyAccount = account ?: return@LaunchedEffect
+        if (!readyAccount.profileCompleted) return@LaunchedEffect
+        val matched = channels.firstOrNull {
+            it.channelSlug().equals(slug, ignoreCase = true) || it.id == slug
+        }
+        openChannelId = matched?.id ?: readyAccount.activeChannelId()
+        onConsumeDeepLink()
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         when {
@@ -319,6 +354,25 @@ private fun AuthenticatedMasterCardShell(
                     }
                 )
             }
+            showConnectedAccounts -> {
+                ConnectedAccountsScreen(
+                    account = account,
+                    connectedAccountsFlow = activeConnectedAccountsFlow,
+                    isSaving = isSaving,
+                    onBack = { showConnectedAccounts = false },
+                    onConnectPlatform = { platform, accountHandle, profileUrl ->
+                        viewModel.connectSocialAccount(
+                            account = account,
+                            platform = platform,
+                            accountHandle = accountHandle,
+                            profileUrl = profileUrl
+                        )
+                    },
+                    onDisconnectPlatform = { platform ->
+                        viewModel.disconnectSocialAccount(account.activeChannelId(), platform)
+                    }
+                )
+            }
             showSettings -> {
                 SettingsScreen(
                     account = account,
@@ -326,6 +380,7 @@ private fun AuthenticatedMasterCardShell(
                     onUpdateSettings = viewModel::updateNotificationSettings,
                     onSendTestNotification = { viewModel.sendTestNotification(context, account) },
                     onEditProfile = { isEditingAccount = true },
+                    onOpenConnectedAccounts = { showConnectedAccounts = true },
                     onSignOut = onSignOut
                 )
             }
@@ -377,11 +432,14 @@ private fun AuthenticatedMasterCardShell(
                     channelId = targetChannelId,
                     channelPosts = channelPosts,
                     likedPostIds = likedIds,
+                    uploadedTracks = uploadedTracks,
                     isSubscribed = targetChannelId in subscribedIds,
                     isOwner = isOwner,
                     commentsFlow = viewModel.observeChannelComments(targetChannelId),
+                    connectedAccountsFlow = viewModel.observeConnectedAccounts(targetChannelId),
                     onBack = { openChannelId = null },
                     onEditChannel = { isEditingAccount = true },
+                    onOpenConnectedAccounts = { showConnectedAccounts = true },
                     onToggleSubscribe = { ch ->
                         viewModel.toggleSubscribeChannel(
                             channelId = ch.id,
@@ -485,6 +543,7 @@ private fun AuthenticatedMasterCardShell(
                                         account = account,
                                         postsState = postsState,
                                         likedPostIds = likedIds,
+                                        uploadedTracks = uploadedTracks,
                                         unreadNotifCount = unreadNotifCount,
                                         currentUserId = currentUserId,
                                         onOpenNotifications = { showNotifications = true },
@@ -516,6 +575,7 @@ private fun AuthenticatedMasterCardShell(
                                         account = account,
                                         isSaving = isSaving,
                                         initialMediaType = createInitialMediaType,
+                                        uploadedTracks = uploadedTracks,
                                         onPublish = { mediaType, title, caption, thumbData, localPath, durationSec, musicTrack ->
                                             viewModel.publishMediaPost(
                                                 context = context,
@@ -529,11 +589,26 @@ private fun AuthenticatedMasterCardShell(
                                                 musicTrack = musicTrack,
                                                 onComplete = { currentTab = MasterCardTab.HOME }
                                             )
+                                        },
+                                        onUploadMusicMp3 = { title, artist, caption, coverImageData, localAudioPath, fileName, durationSec ->
+                                            viewModel.uploadMusicMp3(
+                                                context = context,
+                                                account = account,
+                                                title = title,
+                                                artist = artist,
+                                                caption = caption,
+                                                coverImageData = coverImageData,
+                                                localAudioPath = localAudioPath,
+                                                fileName = fileName,
+                                                durationSeconds = durationSec,
+                                                onComplete = { currentTab = MasterCardTab.HOME }
+                                            )
                                         }
                                     )
                                     MasterCardTab.MESSAGES -> MessagesScreen(
                                         threadsState = threadsState,
                                         channels = channels,
+                                        uploadedTracks = uploadedTracks,
                                         observeMessages = viewModel::observeThreadMessages,
                                         onStartThread = { name, handle, preset, verified, initialMsg, mediaType, mediaData, localPath, musicTrack, onCreated ->
                                             viewModel.startThread(
@@ -566,9 +641,12 @@ private fun AuthenticatedMasterCardShell(
                                         account = account,
                                         postsState = postsState,
                                         likedPostIds = likedIds,
+                                        uploadedTracks = uploadedTracks,
+                                        connectedAccountsCount = connectedAccountsCount,
                                         unreadNotifCount = unreadNotifCount,
                                         currentUserId = currentUserId,
                                         onOpenChannel = { channelId -> openChannelId = channelId },
+                                        onOpenConnectedAccounts = { showConnectedAccounts = true },
                                         onOpenSwitchAccount = { showSwitchAccount = true },
                                         onOpenSettings = { showSettings = true },
                                         onOpenNotifications = { showNotifications = true },

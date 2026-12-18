@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBox
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwitchAccount
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AvatarPreset
 import com.example.data.model.MediaPost
+import com.example.data.model.MusicTrack
 import com.example.data.model.UiState
 import com.example.data.model.UserAccount
 import com.example.ui.components.MasterCardProfileAvatar
@@ -58,9 +60,12 @@ fun LibraryScreen(
     account: UserAccount?,
     postsState: UiState<List<MediaPost>>,
     likedPostIds: Set<String>,
+    uploadedTracks: List<MusicTrack> = emptyList(),
+    connectedAccountsCount: Int = 0,
     unreadNotifCount: Int,
     currentUserId: String,
     onOpenChannel: (String) -> Unit,
+    onOpenConnectedAccounts: () -> Unit,
     onOpenSwitchAccount: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenNotifications: () -> Unit,
@@ -132,12 +137,14 @@ fun LibraryScreen(
                                     }
                                 }
                                 Text(
-                                    text = account?.handle ?: "@mastercard",
+                                    text = "${account?.handle ?: "@mastercard"} • ${account?.channelRoutePath() ?: "/u/channel/"}",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "View Channel >",
+                                    text = "Open /u/channel/ Page >",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MasterCardRed,
                                     fontWeight = FontWeight.Bold
@@ -171,7 +178,7 @@ fun LibraryScreen(
                             ) {
                                 Icon(Icons.Filled.AccountBox, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Channel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("/u/channel/", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -186,6 +193,14 @@ fun LibraryScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        LibraryNavRow(
+                            icon = Icons.Filled.Link,
+                            title = "Connected Accounts",
+                            subtitle = "YouTube, TikTok, Facebook, Instagram, Threads • $connectedAccountsCount linked",
+                            badgeCount = connectedAccountsCount,
+                            onClick = onOpenConnectedAccounts,
+                            modifier = Modifier.testTag("library_connected_accounts_row")
+                        )
                         LibraryNavRow(
                             icon = Icons.Filled.Settings,
                             title = "Settings",
@@ -246,6 +261,7 @@ fun LibraryScreen(
                         post = post,
                         isLiked = post.id in likedPostIds,
                         isOwner = post.userId == currentUserId,
+                        uploadedTracks = uploadedTracks,
                         onOpenChannel = { onOpenChannel(post.channelId) },
                         onToggleLike = { onToggleLike(post) },
                         onOpenComments = { onOpenComments(post) },

@@ -3,6 +3,7 @@ package com.example.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaPlayer
 import com.example.data.model.MusicTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,21 +14,34 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
 
 /**
- * Plays synthesized studio previews for MusicCatalog tracks including "ROSÉ Bruno Mars - APT."
- * using Android AudioTrack with shared playback state across Shorts, Create, and Messages.
+ * Plays synthesized studio previews for built-in tracks ("ROSÉ Bruno Mars - APT.") and
+ * real uploaded MP3/audio files via Android MediaPlayer.
  */
 object MusicTrackPlayer {
     private const val SAMPLE_RATE = 22050
     private var activeJob: Job? = null
     private var activeTrack: AudioTrack? = null
+    private var activeMediaPlayer: MediaPlayer? = null
+    private val customAudioPaths = ConcurrentHashMap<String, String>()
 
     private val _playingTrackId = MutableStateFlow<String?>(null)
     val playingTrackId: StateFlow<String?> = _playingTrackId.asStateFlow()
+
+    fun registerCustomTracks(tracks: List<MusicTrack>) {
+        tracks.forEach { track ->
+            val path = track.localAudioPath
+            if (!path.isNullOrBlank()) {
+                customAudioPaths[track.id] = path
+            }
+        }
+    }
 
     private data class BeatNote(
         val melodyHz: Double,
@@ -90,13 +104,47 @@ object MusicTrackPlayer {
         if (_playingTrackId.value == track.id) {
             stop()
         } else {
-            play(track.id, scope)
+            play(track.id, scope, track.localAudioPath)
         }
     }
 
-    fun play(trackId: String, scope: CoroutineScope) {
+    fun play(trackId: String, scope: CoroutineScope, localAudioPath: String? = null) {
         stop()
         _playingTrackId.value = trackId
+
+        val resolvedPath = localAudioPath ?: customAudioPaths[trackId]
+        if (!resolvedPath.isNullOrBlank() && File(resolvedPath).exists()) {
+            try {
+                val player = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    setDataSource(resolvedPath)
+                    setOnCompletionListener {
+                        if (_playingTrackId.value == trackId) {
+                            _playingTrackId.value = null
+                        }
+                        stopInternal()
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        if (_playingTrackId.value == trackId) {
+                            _playingTrackId.value = null
+                        }
+                        stopInternal()
+                        true
+                    }
+                    prepare()
+                    start()
+                }
+                activeMediaPlayer = player
+                return
+            } catch (_: Exception) {
+                stopInternal()
+            }
+        }
 
         val notes = when (trackId) {
             "apt_rose_bruno" -> aptPopHook
@@ -166,6 +214,16 @@ object MusicTrackPlayer {
         } catch (_: Exception) {
         }
         activeTrack = null
+
+        try {
+            activeMediaPlayer?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            activeMediaPlayer?.release()
+        } catch (_: Exception) {
+        }
+        activeMediaPlayer = null
     }
 
     private fun synthesize(notes: List<BeatNote>): ShortArray {

@@ -21,10 +21,82 @@ enum class AvatarPreset(val displayName: String, val subtitle: String) {
 enum class MediaType(val displayName: String) {
     VIDEO("Video"),
     SHORT("Short"),
-    PHOTO("Photo");
+    PHOTO("Photo"),
+    MUSIC("Music");
 
     companion object {
         fun fromRaw(raw: String): MediaType = entries.firstOrNull { it.name == raw } ?: VIDEO
+    }
+}
+
+enum class SocialPlatform(
+    val displayName: String,
+    val baseUrl: String,
+    val handlePrefix: String,
+    val placeholderHandle: String,
+    val connectWebUrl: String
+) {
+    YOUTUBE(
+        displayName = "YouTube",
+        baseUrl = "https://www.youtube.com/",
+        handlePrefix = "@",
+        placeholderHandle = "@yourchannel",
+        connectWebUrl = "https://studio.youtube.com/"
+    ),
+    TIKTOK(
+        displayName = "TikTok",
+        baseUrl = "https://www.tiktok.com/",
+        handlePrefix = "@",
+        placeholderHandle = "@yourtiktok",
+        connectWebUrl = "https://www.tiktok.com/login"
+    ),
+    FACEBOOK(
+        displayName = "Facebook",
+        baseUrl = "https://www.facebook.com/",
+        handlePrefix = "",
+        placeholderHandle = "your.page",
+        connectWebUrl = "https://www.facebook.com/"
+    ),
+    INSTAGRAM(
+        displayName = "Instagram",
+        baseUrl = "https://www.instagram.com/",
+        handlePrefix = "",
+        placeholderHandle = "your_instagram",
+        connectWebUrl = "https://www.instagram.com/"
+    ),
+    THREADS(
+        displayName = "Threads",
+        baseUrl = "https://www.threads.net/",
+        handlePrefix = "@",
+        placeholderHandle = "@yourthreads",
+        connectWebUrl = "https://www.threads.net/"
+    );
+
+    fun normalizeHandle(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        return if (handlePrefix == "@") {
+            if (trimmed.startsWith("@")) trimmed else "@$trimmed"
+        } else {
+            trimmed.removePrefix("@")
+        }
+    }
+
+    fun buildProfileUrl(handleInput: String): String {
+        val clean = normalizeHandle(handleInput)
+        if (clean.isBlank()) return baseUrl
+        return when (this) {
+            YOUTUBE -> "https://www.youtube.com/$clean"
+            TIKTOK -> "https://www.tiktok.com/$clean"
+            FACEBOOK -> "https://www.facebook.com/$clean"
+            INSTAGRAM -> "https://www.instagram.com/$clean/"
+            THREADS -> "https://www.threads.net/$clean"
+        }
+    }
+
+    companion object {
+        fun fromRaw(raw: String): SocialPlatform =
+            entries.firstOrNull { it.name == raw } ?: YOUTUBE
     }
 }
 
@@ -72,6 +144,11 @@ data class UserAccount(
     fun resolvedPreset(): AvatarPreset = AvatarPreset.fromRaw(avatarPreset)
     fun resolvedSound(): NotificationSoundOption = NotificationSoundOption.fromLabel(notificationSound)
     fun activeChannelId(): String = "${userId}_$activeAccountId"
+    fun channelSlug(): String = handle.trim().removePrefix("@")
+        .lowercase()
+        .replace(Regex("[^a-z0-9._-]"), "")
+        .ifBlank { activeAccountId.ifBlank { "channel" } }
+    fun channelRoutePath(): String = "/u/channel/${channelSlug()}"
 }
 
 @Keep
@@ -108,6 +185,26 @@ data class ChannelProfile(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun resolvedPreset(): AvatarPreset = AvatarPreset.fromRaw(avatarPreset)
+    fun channelSlug(): String = handle.trim().removePrefix("@")
+        .lowercase()
+        .replace(Regex("[^a-z0-9._-]"), "")
+        .ifBlank { accountId.ifBlank { "channel" } }
+    fun channelRoutePath(): String = "/u/channel/${channelSlug()}"
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ConnectedSocialAccount(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val channelId: String = "",
+    val platform: String = SocialPlatform.YOUTUBE.name,
+    val accountHandle: String = "",
+    val profileUrl: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun resolvedPlatform(): SocialPlatform = SocialPlatform.fromRaw(platform)
 }
 
 data class MusicTrack(
@@ -115,8 +212,43 @@ data class MusicTrack(
     val title: String,
     val artist: String,
     val displayLabel: String,
-    val durationLabel: String
+    val durationLabel: String,
+    val coverImageData: String? = null,
+    val localAudioPath: String? = null,
+    val isUploadedMp3: Boolean = false
 )
+
+@Keep
+@IgnoreExtraProperties
+data class UploadedMusicTrack(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val channelId: String = "",
+    val title: String = "",
+    val artist: String = "",
+    val coverImageData: String? = null,
+    val localAudioPath: String? = null,
+    val fileName: String = "",
+    val durationSeconds: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toMusicTrack(): MusicTrack {
+        val mins = (durationSeconds / 60L).coerceAtLeast(0L)
+        val secs = (durationSeconds % 60L).coerceAtLeast(0L)
+        val dur = if (durationSeconds > 0L) "$mins:${secs.toString().padStart(2, '0')}" else "MP3"
+        return MusicTrack(
+            id = id,
+            title = title,
+            artist = artist,
+            displayLabel = if (artist.isNotBlank()) "$artist - $title" else title,
+            durationLabel = dur,
+            coverImageData = coverImageData,
+            localAudioPath = localAudioPath,
+            isUploadedMp3 = true
+        )
+    }
+}
 
 object MusicCatalog {
     val tracks: List<MusicTrack> = listOf(
@@ -152,7 +284,8 @@ object MusicCatalog {
 
     val featuredAptTrack: MusicTrack = tracks.first()
 
-    fun findById(id: String?): MusicTrack? = tracks.firstOrNull { it.id == id }
+    fun findById(id: String?, uploaded: List<MusicTrack> = emptyList()): MusicTrack? =
+        uploaded.firstOrNull { it.id == id } ?: tracks.firstOrNull { it.id == id }
 }
 
 @Keep

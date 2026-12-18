@@ -1,8 +1,12 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,11 +23,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -33,8 +42,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -45,15 +55,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AvatarPreset
 import com.example.data.model.ChannelProfile
 import com.example.data.model.CommentItem
+import com.example.data.model.ConnectedSocialAccount
 import com.example.data.model.MediaPost
 import com.example.data.model.MediaType
+import com.example.data.model.MusicTrack
 import com.example.data.model.UiState
 import com.example.ui.components.AddCommentBar
 import com.example.ui.components.CommentRow
@@ -68,6 +84,7 @@ private enum class ChannelTab(val label: String) {
     HOME("Home"),
     VIDEOS("Videos"),
     PHOTOS("Photos"),
+    MUSIC("Music"),
     COMMENTS("Comments")
 }
 
@@ -77,11 +94,14 @@ fun ChannelScreen(
     channelId: String,
     channelPosts: List<MediaPost>,
     likedPostIds: Set<String>,
+    uploadedTracks: List<MusicTrack> = emptyList(),
     isSubscribed: Boolean,
     isOwner: Boolean,
     commentsFlow: Flow<UiState<List<CommentItem>>>,
+    connectedAccountsFlow: Flow<UiState<List<ConnectedSocialAccount>>>,
     onBack: () -> Unit,
     onEditChannel: () -> Unit,
+    onOpenConnectedAccounts: () -> Unit,
     onToggleSubscribe: (ChannelProfile) -> Unit,
     onToggleLike: (MediaPost) -> Unit,
     onOpenPostComments: (MediaPost) -> Unit,
@@ -90,23 +110,36 @@ fun ChannelScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     val commentsState by commentsFlow.collectAsStateWithLifecycle(initialValue = UiState.Loading)
+    val connectedAccountsState by connectedAccountsFlow.collectAsStateWithLifecycle(initialValue = UiState.Loading)
+    val connectedAccounts = (connectedAccountsState as? UiState.Success)?.data.orEmpty()
 
     val resolvedChannel = channel ?: ChannelProfile(
         id = channelId,
         displayName = "MasterCard Creator",
         handle = "@mastercard",
-        bio = "Videos, Shorts & Photos on MasterCard",
+        bio = "Videos, Shorts, Photos & Music on MasterCard",
         avatarPreset = AvatarPreset.MASTERCARD_EMBLEM.name,
         verified = true
     )
 
+    val channelRoutePath = remember(resolvedChannel) { resolvedChannel.channelRoutePath() }
+    val channelShareUrl = remember(channelRoutePath) { "https://mastercard.app$channelRoutePath" }
+
     val videosAndShorts = remember(channelPosts) {
-        channelPosts.filter { it.resolvedMediaType() != MediaType.PHOTO }
+        channelPosts.filter {
+            val t = it.resolvedMediaType()
+            t == MediaType.VIDEO || t == MediaType.SHORT
+        }
     }
     val photos = remember(channelPosts) {
         channelPosts.filter { it.resolvedMediaType() == MediaType.PHOTO }
+    }
+    val musicPosts = remember(channelPosts) {
+        channelPosts.filter { it.resolvedMediaType() == MediaType.MUSIC }
     }
 
     Box(
@@ -122,15 +155,15 @@ fun ChannelScreen(
                 .fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Channel Banner & Top Bar
+            // Channel Banner & /u/channel/ Route Header
             item {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(128.dp)
+                        .height(136.dp)
                         .background(
                             Brush.linearGradient(
-                                listOf(ObsidianBlack, MasterCardRed.copy(alpha = 0.78f), MasterCardAmber.copy(alpha = 0.7f))
+                                listOf(ObsidianBlack, MasterCardRed.copy(alpha = 0.82f), MasterCardAmber.copy(alpha = 0.72f))
                             )
                         )
                 ) {
@@ -147,10 +180,28 @@ fun ChannelScreen(
                             tint = Color.White
                         )
                     }
+
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.62f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
+                            .testTag("channel_route_badge")
+                    ) {
+                        Text(
+                            text = channelRoutePath,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
 
-            // Channel Identity + Subscribe / Edit
+            // Channel Identity + /u/channel/ Share URL Bar + Connected Social Accounts + Subscribe / Edit
             item {
                 Column(
                     modifier = Modifier
@@ -179,10 +230,65 @@ fun ChannelScreen(
                                 }
                             }
                             Text(
-                                text = "${resolvedChannel.handle} • ${videosAndShorts.size} videos • ${photos.size} photos",
+                                text = "${resolvedChannel.handle} • ${videosAndShorts.size} videos • ${photos.size} photos • ${musicPosts.size} music",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+
+                    // Canonical /u/channel/ Link Bar
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Channel Page URL",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "mastercard.app$channelRoutePath",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MasterCardRed,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("channel_canonical_url")
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(channelShareUrl))
+                                    Toast.makeText(context, "Copied $channelRoutePath link", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.testTag("channel_copy_link_button")
+                            ) {
+                                Icon(Icons.Filled.ContentCopy, contentDescription = "Copy Channel Link")
+                            }
+                            IconButton(
+                                onClick = {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            "Check out ${resolvedChannel.displayName} on MasterCard: $channelShareUrl"
+                                        )
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share /u/channel/ Link"))
+                                },
+                                modifier = Modifier.testTag("channel_share_link_button")
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = "Share Channel Link")
+                            }
                         }
                     }
 
@@ -191,6 +297,51 @@ fun ChannelScreen(
                             text = resolvedChannel.bio,
                             style = MaterialTheme.typography.bodyLarge
                         )
+                    }
+
+                    // Connected Social Accounts (YouTube / TikTok / Facebook / Instagram / Threads)
+                    if (connectedAccounts.isNotEmpty() || isOwner) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            connectedAccounts.forEach { linked ->
+                                SocialAccountBadgePill(
+                                    account = linked,
+                                    onClick = {
+                                        runCatching {
+                                            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(linked.profileUrl)).apply {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            context.startActivity(viewIntent)
+                                        }
+                                    }
+                                )
+                            }
+                            if (isOwner) {
+                                AssistChip(
+                                    onClick = onOpenConnectedAccounts,
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.Link,
+                                            contentDescription = null,
+                                            tint = MasterCardRed,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            if (connectedAccounts.isEmpty()) "Connect YouTube / TikTok / Socials"
+                                            else "Manage Socials"
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("channel_manage_socials_chip")
+                                )
+                            }
+                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -225,9 +376,12 @@ fun ChannelScreen(
                 }
             }
 
-            // 4 Channel Tabs: Home | Videos | Photos | Comments
+            // 5 Channel Tabs: Home | Videos | Photos | Music | Comments
             item {
-                TabRow(selectedTabIndex = selectedTabIndex) {
+                ScrollableTabRow(
+                    selectedTabIndex = selectedTabIndex,
+                    edgePadding = 16.dp
+                ) {
                     ChannelTab.entries.forEachIndexed { idx, tab ->
                         Tab(
                             selected = selectedTabIndex == idx,
@@ -252,6 +406,7 @@ fun ChannelScreen(
                                     post = post,
                                     isLiked = post.id in likedPostIds,
                                     isOwner = isOwner,
+                                    uploadedTracks = uploadedTracks,
                                     onOpenChannel = {},
                                     onToggleLike = { onToggleLike(post) },
                                     onOpenComments = { onOpenPostComments(post) },
@@ -271,6 +426,7 @@ fun ChannelScreen(
                                     post = post,
                                     isLiked = post.id in likedPostIds,
                                     isOwner = isOwner,
+                                    uploadedTracks = uploadedTracks,
                                     onOpenChannel = {},
                                     onToggleLike = { onToggleLike(post) },
                                     onOpenComments = { onOpenPostComments(post) },
@@ -290,6 +446,27 @@ fun ChannelScreen(
                                     post = post,
                                     isLiked = post.id in likedPostIds,
                                     isOwner = isOwner,
+                                    uploadedTracks = uploadedTracks,
+                                    onOpenChannel = {},
+                                    onToggleLike = { onToggleLike(post) },
+                                    onOpenComments = { onOpenPostComments(post) },
+                                    onDelete = { onDeletePost(post.id) }
+                                )
+                            }
+                        }
+                    }
+                }
+                ChannelTab.MUSIC -> {
+                    if (musicPosts.isEmpty()) {
+                        item { ChannelEmptyCard("No Music MP3 uploads yet. Upload an MP3 with Cover Image in Create!") }
+                    } else {
+                        items(musicPosts, key = { "ch_music_${it.id}" }) { post ->
+                            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                FeedPostCard(
+                                    post = post,
+                                    isLiked = post.id in likedPostIds,
+                                    isOwner = isOwner,
+                                    uploadedTracks = uploadedTracks,
                                     onOpenChannel = {},
                                     onToggleLike = { onToggleLike(post) },
                                     onOpenComments = { onOpenPostComments(post) },

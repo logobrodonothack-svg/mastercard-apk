@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Comment
@@ -60,6 +62,7 @@ import com.example.data.model.AvatarPreset
 import com.example.data.model.CommentItem
 import com.example.data.model.MediaPost
 import com.example.data.model.MediaType
+import com.example.data.model.MusicTrack
 import com.example.data.model.UiState
 import com.example.data.model.UserAccount
 import com.example.ui.components.AddCommentBar
@@ -78,6 +81,7 @@ fun HomeScreen(
     account: UserAccount?,
     postsState: UiState<List<MediaPost>>,
     likedPostIds: Set<String>,
+    uploadedTracks: List<MusicTrack> = emptyList(),
     unreadNotifCount: Int,
     currentUserId: String,
     onOpenNotifications: () -> Unit,
@@ -191,7 +195,9 @@ fun HomeScreen(
             item {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                 ) {
                     FilterChip(
                         selected = filterType == null,
@@ -202,9 +208,17 @@ fun HomeScreen(
                         FilterChip(
                             selected = filterType == type,
                             onClick = { filterType = if (filterType == type) null else type },
-                            label = { Text("${type.displayName}s") }
+                            label = {
+                                Text(if (type == MediaType.MUSIC) "Music" else "${type.displayName}s")
+                            }
                         )
                     }
+                    FilterChip(
+                        selected = false,
+                        onClick = { account?.activeChannelId()?.let(onOpenChannel) },
+                        label = { Text(account?.channelRoutePath() ?: "/u/channel/") },
+                        modifier = Modifier.testTag("home_channel_route_chip")
+                    )
                 }
             }
 
@@ -276,6 +290,7 @@ fun HomeScreen(
                                 post = post,
                                 isLiked = post.id in likedPostIds,
                                 isOwner = post.userId == currentUserId,
+                                uploadedTracks = uploadedTracks,
                                 onOpenChannel = { onOpenChannel(post.channelId) },
                                 onToggleLike = { onToggleLike(post) },
                                 onOpenComments = { onOpenComments(post) },
@@ -296,6 +311,7 @@ fun FeedPostCard(
     post: MediaPost,
     isLiked: Boolean,
     isOwner: Boolean,
+    uploadedTracks: List<MusicTrack> = emptyList(),
     onOpenChannel: () -> Unit,
     onToggleLike: () -> Unit,
     onOpenComments: () -> Unit,
@@ -380,9 +396,16 @@ fun FeedPostCard(
 
             val musicLabel = post.formattedMusic()
             if (musicLabel != null) {
+                val matchedTrack = remember(post.musicId, uploadedTracks) {
+                    uploadedTracks.firstOrNull { it.id == post.musicId }
+                }
                 com.example.ui.components.MusicTrackBadge(
                     musicId = post.musicId,
-                    musicLabel = musicLabel
+                    musicLabel = musicLabel,
+                    coverImageData = matchedTrack?.coverImageData
+                        ?: if (post.resolvedMediaType() == MediaType.MUSIC) post.thumbnailData else null,
+                    localAudioPath = matchedTrack?.localAudioPath
+                        ?: if (post.resolvedMediaType() == MediaType.MUSIC) post.localMediaPath else null
                 )
             }
 

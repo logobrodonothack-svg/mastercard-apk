@@ -95,6 +95,7 @@ test("Unauthenticated users cannot read or write any collection", async () => {
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
   await assertFails(unauthDb.collection("posts").get());
   await assertFails(unauthDb.collection("channels").get());
+  await assertFails(unauthDb.collection("musicTracks").get());
   await assertFails(
     unauthDb.collection("posts").doc("post_1").set(validPostPayload(ALICE_UID, "ch_1", "PHOTO", ts))
   );
@@ -134,7 +135,6 @@ test("User private data (accounts, notifications, threads) enforces owner-only i
     })
   );
 
-  // Bob cannot read or mutate Alice's private user, accounts, notifications, or threads
   await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("accounts").get());
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("notifications").get());
@@ -150,13 +150,11 @@ test("Posts and comments allow authenticated reading and owner-scoped mutations"
     aliceDb.collection("posts").doc("post_1").set(validPostPayload(ALICE_UID, "ch_alice", "VIDEO", ts))
   );
   await assertSucceeds(bobDb.collection("posts").get());
-  // Bob cannot edit or delete Alice's post
   await assertFails(
     bobDb.collection("posts").doc("post_1").update({ title: "Hacked", updatedAt: new Date(Date.now() - 500) })
   );
   await assertFails(bobDb.collection("posts").doc("post_1").delete());
 
-  // Bob CAN add a comment with his own userId on Alice's post, and Alice cannot spoof Bob's userId
   await assertSucceeds(
     bobDb.collection("posts").doc("post_1").collection("comments").doc("c_1").set({
       userId: BOB_UID,
@@ -185,7 +183,7 @@ test("Posts and comments allow authenticated reading and owner-scoped mutations"
   );
 });
 
-test("Channel profile and channel comments enforce ownership and schema bounds", async () => {
+test("Channel profile, connected social accounts, and comments enforce ownership", async () => {
   const ts = new Date(Date.now() - 5000);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
@@ -196,9 +194,49 @@ test("Channel profile and channel comments enforce ownership and schema bounds",
       accountId: "primary",
       displayName: "Alice Official",
       handle: "@alice",
-      bio: "Videos & Photos",
+      bio: "Videos, Music & Photos",
       avatarPreset: "MASTERCARD_EMBLEM",
       verified: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Connect YouTube / TikTok / Facebook / Instagram / Threads accounts on channel
+  for (const [platform, url] of [
+    ["YOUTUBE", "https://www.youtube.com/@alice"],
+    ["TIKTOK", "https://www.tiktok.com/@alice"],
+    ["FACEBOOK", "https://www.facebook.com/alice"],
+    ["INSTAGRAM", "https://www.instagram.com/alice"],
+    ["THREADS", "https://www.threads.net/@alice"],
+  ]) {
+    await assertSucceeds(
+      aliceDb.collection("channels").doc("ch_alice").collection("connectedAccounts").doc(platform).set({
+        userId: ALICE_UID,
+        channelId: "ch_alice",
+        platform,
+        accountHandle: "@alice",
+        profileUrl: url,
+        createdAt: ts,
+        updatedAt: ts,
+      })
+    );
+  }
+
+  // Bob can read connected social accounts on public channel, but cannot modify or delete them
+  await assertSucceeds(
+    bobDb.collection("channels").doc("ch_alice").collection("connectedAccounts").get()
+  );
+  await assertFails(
+    bobDb.collection("channels").doc("ch_alice").collection("connectedAccounts").doc("YOUTUBE").delete()
+  );
+  await assertFails(
+    aliceDb.collection("channels").doc("ch_alice").collection("connectedAccounts").doc("INVALID").set({
+      userId: ALICE_UID,
+      channelId: "ch_alice",
+      platform: "INVALID",
+      accountHandle: "@alice",
+      profileUrl: "https://example.com/@alice",
       createdAt: ts,
       updatedAt: ts,
     })
@@ -219,6 +257,41 @@ test("Channel profile and channel comments enforce ownership and schema bounds",
   );
 
   await assertFails(bobDb.collection("channels").doc("ch_alice").delete());
+});
+
+test("Uploaded MP3 music tracks with cover image and MUSIC posts pass rules", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("musicTracks").doc("mp3_1").set({
+      userId: ALICE_UID,
+      channelId: "ch_alice",
+      title: "Midnight Groove",
+      artist: "Alice Studio",
+      coverImageData: "data:image/jpeg;base64,/9j/4AAQ",
+      localAudioPath: "/data/user/0/com.example/files/uploads/midnight.mp3",
+      fileName: "midnight.mp3",
+      durationSeconds: 185,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(bobDb.collection("musicTracks").get());
+  await assertFails(bobDb.collection("musicTracks").doc("mp3_1").delete());
+
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_music_1").set({
+      ...validPostPayload(ALICE_UID, "ch_alice", "MUSIC", ts),
+      thumbnailData: "data:image/jpeg;base64,/9j/4AAQ",
+      localMediaPath: "/data/user/0/com.example/files/uploads/midnight.mp3",
+      durationSeconds: 185,
+      musicId: "mp3_1",
+      musicTitle: "Midnight Groove",
+      musicArtist: "Alice Studio",
+    })
+  );
 });
 
 test("Posts with music and Messages with music or caption media pass rules and isolate ownership", async () => {
@@ -284,4 +357,3 @@ test("Posts with music and Messages with music or caption media pass rules and i
       .collection("messages").doc("m_music").get()
   );
 });
-

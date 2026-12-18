@@ -100,6 +100,7 @@ import java.util.Locale
 fun MessagesScreen(
     threadsState: UiState<List<MessageThread>>,
     channels: List<ChannelProfile>,
+    uploadedTracks: List<MusicTrack> = emptyList(),
     observeMessages: (String) -> Flow<UiState<List<ChatMessage>>>,
     onStartThread: (
         peerName: String,
@@ -185,6 +186,7 @@ fun MessagesScreen(
         BackHandler { activeThread = null }
         ThreadConversationView(
             thread = openThread,
+            uploadedTracks = uploadedTracks,
             messagesFlow = observeMessages(openThread.id),
             onBack = { activeThread = null },
             onSend = { text, mediaType, mediaData, localMediaPath, musicTrack ->
@@ -388,6 +390,7 @@ fun MessagesScreen(
     if (showNewMusicSheet) {
         MusicPickerBottomSheet(
             selectedTrack = draftMusic,
+            uploadedTracks = uploadedTracks,
             onDismiss = { showNewMusicSheet = false },
             onSelectTrack = { track ->
                 draftMusic = track
@@ -423,6 +426,7 @@ fun MessagesScreen(
         CameraCaptureStudioDialog(
             initialMode = studioMode,
             selectedMusic = draftMusic,
+            uploadedTracks = uploadedTracks,
             onMusicChanged = { draftMusic = it },
             onDismiss = { newCameraStudioMode = null },
             onPhotoCaptured = { uri ->
@@ -503,6 +507,7 @@ private fun ThreadRowCard(
 @Composable
 private fun ThreadConversationView(
     thread: MessageThread,
+    uploadedTracks: List<MusicTrack>,
     messagesFlow: Flow<UiState<List<ChatMessage>>>,
     onBack: () -> Unit,
     onSend: (
@@ -620,7 +625,10 @@ private fun ThreadConversationView(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(state.data, key = { it.id }) { msg ->
-                            ChatMessageBubble(msg = msg)
+                            val matchedTrack = remember(msg.musicId, uploadedTracks) {
+                                uploadedTracks.firstOrNull { it.id == msg.musicId }
+                            }
+                            ChatMessageBubble(msg = msg, matchedTrack = matchedTrack)
                         }
                     }
                 }
@@ -744,6 +752,7 @@ private fun ThreadConversationView(
     if (showMusicSheet) {
         MusicPickerBottomSheet(
             selectedTrack = pendingMusic,
+            uploadedTracks = uploadedTracks,
             onDismiss = { showMusicSheet = false },
             onSelectTrack = { track ->
                 pendingMusic = track
@@ -779,6 +788,7 @@ private fun ThreadConversationView(
         CameraCaptureStudioDialog(
             initialMode = studioMode,
             selectedMusic = pendingMusic,
+            uploadedTracks = uploadedTracks,
             onMusicChanged = { pendingMusic = it },
             onDismiss = { cameraStudioMode = null },
             onPhotoCaptured = { uri ->
@@ -794,7 +804,7 @@ private fun ThreadConversationView(
 }
 
 @Composable
-private fun ChatMessageBubble(msg: ChatMessage) {
+private fun ChatMessageBubble(msg: ChatMessage, matchedTrack: MusicTrack? = null) {
     val thumbBitmap = remember(msg.mediaData) {
         PhotoUtils.decodeDataUriToBitmap(msg.mediaData)?.asImageBitmap()
     }
@@ -870,7 +880,9 @@ private fun ChatMessageBubble(msg: ChatMessage) {
                     MusicTrackBadge(
                         musicId = msg.musicId,
                         musicLabel = musicLabel,
-                        darkSurface = msg.outgoing
+                        darkSurface = msg.outgoing,
+                        coverImageData = matchedTrack?.coverImageData,
+                        localAudioPath = matchedTrack?.localAudioPath
                     )
                 }
 

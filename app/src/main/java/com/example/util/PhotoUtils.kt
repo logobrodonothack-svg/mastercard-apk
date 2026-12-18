@@ -7,6 +7,7 @@ import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,15 @@ data class ProcessedVideoMedia(
     val thumbnailDataUri: String?,
     val localVideoPath: String?,
     val durationSeconds: Long
+)
+
+data class ProcessedAudioMedia(
+    val fileName: String,
+    val localAudioPath: String?,
+    val durationSeconds: Long,
+    val extractedTitle: String?,
+    val extractedArtist: String?,
+    val embeddedCoverDataUri: String?
 )
 
 data class CameraTarget(
@@ -63,6 +73,98 @@ object PhotoUtils {
 
     suspend fun encodeFeedPhotoToDataUri(context: Context, uri: Uri): String? =
         encodeUriToDataUri(context, uri, maxDimensionPx = MAX_MEDIA_PX, maxChars = 210_000)
+
+    suspend fun processAudioUri(context: Context, uri: Uri): ProcessedAudioMedia =
+        withContext(Dispatchers.IO) {
+            var displayName = "track.mp3"
+            try {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) {
+                                displayName = cursor.getString(idx)?.take(140) ?: displayName
+                            }
+                        }
+                    }
+            } catch (_: Exception) {
+            }
+
+            var localPath: String? = null
+            var durationSec = 0L
+            var title: String? = null
+            var artist: String? = null
+            var coverDataUri: String? = null
+
+            try {
+                val uploadsDir = File(context.filesDir, "uploads").apply { mkdirs() }
+                val ext = displayName.substringAfterLast('.', "mp3")
+                    .lowercase()
+                    .takeIf { it.matches(Regex("[a-z0-9]{2,5}")) } ?: "mp3"
+                val destFile = File(uploadsDir, "aud_${UUID.randomUUID()}.$ext")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    val maxBytes = 25L * 1024L * 1024L
+                    var copied = 0L
+                    val buffer = ByteArray(16 * 1024)
+                    destFile.outputStream().use { out ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            copied += read
+                            if (copied > maxBytes) break
+                            out.write(buffer, 0, read)
+                        }
+                    }
+                    if (copied in 1..maxBytes) {
+                        localPath = destFile.absolutePath
+                    } else {
+                        destFile.delete()
+                    }
+                }
+
+                val retriever = MediaMetadataRetriever()
+                try {
+                    if (localPath != null) {
+                        retriever.setDataSource(localPath)
+                    } else {
+                        retriever.setDataSource(context, uri)
+                    }
+                    val durationMs = retriever.extractMetadata(
+                        MediaMetadataRetriever.METADATA_KEY_DURATION
+                    )?.toLongOrNull() ?: 0L
+                    if (durationMs > 0L) {
+                        durationSec = (durationMs / 1000L).coerceIn(1L, 3600L)
+                    }
+                    title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                        ?.trim()
+                        ?.takeIf { it.isNotBlank() }
+                    artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                        ?.trim()
+                        ?.takeIf { it.isNotBlank() }
+                    val embeddedBytes = retriever.embeddedPicture
+                    if (embeddedBytes != null && embeddedBytes.isNotEmpty()) {
+                        val rawBmp = BitmapFactory.decodeByteArray(embeddedBytes, 0, embeddedBytes.size)
+                        if (rawBmp != null) {
+                            val scaled = scaleBitmap(rawBmp, MAX_MEDIA_PX)
+                            coverDataUri = compressBitmapToDataUri(scaled, 210_000)
+                            if (scaled != rawBmp) rawBmp.recycle()
+                        }
+                    }
+                } finally {
+                    retriever.release()
+                }
+            } catch (_: Exception) {
+            }
+
+            ProcessedAudioMedia(
+                fileName = displayName,
+                localAudioPath = localPath,
+                durationSeconds = durationSec,
+                extractedTitle = title ?: displayName.substringBeforeLast('.').takeIf { it.isNotBlank() },
+                extractedArtist = artist,
+                embeddedCoverDataUri = coverDataUri
+            )
+        }
 
     suspend fun processVideoUri(context: Context, uri: Uri): ProcessedVideoMedia =
         withContext(Dispatchers.IO) {

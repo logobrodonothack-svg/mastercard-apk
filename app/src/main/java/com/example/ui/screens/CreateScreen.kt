@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,13 +23,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
@@ -45,6 +53,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -61,6 +71,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.audio.MusicTrackPlayer
 import com.example.data.model.MediaType
 import com.example.data.model.MusicCatalog
 import com.example.data.model.MusicTrack
@@ -72,6 +84,7 @@ import com.example.ui.components.MusicTrackBadge
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.MasterCardAmber
 import com.example.ui.theme.MasterCardRed
+import com.example.ui.theme.ObsidianBlack
 import com.example.util.PhotoUtils
 import kotlinx.coroutines.launch
 
@@ -80,6 +93,7 @@ fun CreateScreen(
     account: UserAccount?,
     isSaving: Boolean,
     initialMediaType: MediaType = MediaType.SHORT,
+    uploadedTracks: List<MusicTrack> = emptyList(),
     onPublish: (
         mediaType: MediaType,
         title: String,
@@ -88,16 +102,28 @@ fun CreateScreen(
         localMediaPath: String?,
         durationSeconds: Long,
         musicTrack: MusicTrack?
+    ) -> Unit,
+    onUploadMusicMp3: (
+        title: String,
+        artist: String,
+        caption: String,
+        coverImageData: String?,
+        localAudioPath: String?,
+        fileName: String,
+        durationSeconds: Long
     ) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val playingId by MusicTrackPlayer.playingTrackId.collectAsStateWithLifecycle()
 
     var selectedType by remember(initialMediaType) { mutableStateOf(initialMediaType) }
     var title by remember { mutableStateOf("") }
+    var artist by remember { mutableStateOf(account?.fullName?.ifBlank { "MasterCard Creator" } ?: "MasterCard Creator") }
     var caption by remember { mutableStateOf("") }
     var thumbnailData by remember { mutableStateOf<String?>(null) }
-    var localVideoPath by remember { mutableStateOf<String?>(null) }
+    var localMediaPath by remember { mutableStateOf<String?>(null) }
+    var mp3FileName by remember { mutableStateOf<String?>(null) }
     var durationSeconds by remember { mutableLongStateOf(0L) }
     var selectedMusic by remember { mutableStateOf<MusicTrack?>(MusicCatalog.featuredAptTrack) }
     var showMusicSheet by remember { mutableStateOf(false) }
@@ -105,33 +131,67 @@ fun CreateScreen(
     var isProcessingMedia by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
+    DisposableEffect(Unit) {
+        onDispose { MusicTrackPlayer.stop() }
+    }
+
     val handleVideoUri: (Uri) -> Unit = { uri ->
         isProcessingMedia = true
         scope.launch {
             val processed = PhotoUtils.processVideoUri(context, uri)
-            if (selectedType == MediaType.PHOTO) {
+            if (selectedType == MediaType.PHOTO || selectedType == MediaType.MUSIC) {
                 selectedType = MediaType.SHORT
             }
             thumbnailData = processed.thumbnailDataUri
-            localVideoPath = processed.localVideoPath
+            localMediaPath = processed.localVideoPath
+            mp3FileName = null
             durationSeconds = processed.durationSeconds
             errorMsg = null
             isProcessingMedia = false
         }
     }
 
-    val handlePhotoUri: (Uri) -> Unit = { uri ->
+    val handlePhotoOrCoverUri: (Uri) -> Unit = { uri ->
         isProcessingMedia = true
         scope.launch {
             val encoded = PhotoUtils.encodeFeedPhotoToDataUri(context, uri)
             if (encoded != null) {
-                selectedType = MediaType.PHOTO
+                if (selectedType != MediaType.MUSIC) {
+                    selectedType = MediaType.PHOTO
+                    localMediaPath = null
+                    mp3FileName = null
+                    durationSeconds = 0L
+                }
                 thumbnailData = encoded
-                localVideoPath = null
-                durationSeconds = 0L
                 errorMsg = null
             } else {
-                errorMsg = "Could not load selected photo."
+                errorMsg = "Could not load selected image."
+            }
+            isProcessingMedia = false
+        }
+    }
+
+    val handleAudioUri: (Uri) -> Unit = { uri ->
+        isProcessingMedia = true
+        scope.launch {
+            val processed = PhotoUtils.processAudioUri(context, uri)
+            selectedType = MediaType.MUSIC
+            localMediaPath = processed.localAudioPath
+            mp3FileName = processed.fileName
+            durationSeconds = processed.durationSeconds.coerceAtLeast(15L)
+            if (title.isBlank() && !processed.extractedTitle.isNullOrBlank()) {
+                title = processed.extractedTitle.take(100)
+            }
+            if (!processed.extractedArtist.isNullOrBlank()) {
+                artist = processed.extractedArtist.take(100)
+            }
+            if (thumbnailData == null && !processed.embeddedCoverDataUri.isNullOrBlank()) {
+                thumbnailData = processed.embeddedCoverDataUri
+            }
+            errorMsg = if (processed.localAudioPath == null) {
+                "Selected file metadata loaded, but audio stream could not be copied."
+            } else {
+                null
             }
             isProcessingMedia = false
         }
@@ -139,12 +199,17 @@ fun CreateScreen(
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
-        onResult = { uri -> if (uri != null) handlePhotoUri(uri) }
+        onResult = { uri -> if (uri != null) handlePhotoOrCoverUri(uri) }
     )
 
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
         onResult = { uri -> if (uri != null) handleVideoUri(uri) }
+    )
+
+    val mp3PickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri -> if (uri != null) handleAudioUri(uri) }
     )
 
     val previewBitmap = remember(thumbnailData) {
@@ -162,11 +227,19 @@ fun CreateScreen(
             item {
                 Column {
                     Text(
-                        text = if (selectedType == MediaType.SHORT) "Upload Short" else "Create & Upload",
+                        text = when (selectedType) {
+                            MediaType.SHORT -> "Upload Short"
+                            MediaType.MUSIC -> "Upload Music MP3"
+                            MediaType.PHOTO -> "Upload Photo"
+                            MediaType.VIDEO -> "Upload Video"
+                        },
                         style = MaterialTheme.typography.headlineMedium
                     )
                     Text(
-                        text = "Camera + Add Music (ROSÉ Bruno Mars - APT) for ${account?.fullName ?: "your channel"}",
+                        text = when (selectedType) {
+                            MediaType.MUSIC -> "Pick an MP3 track, add Cover Image, and publish to Home & /u/channel/"
+                            else -> "Camera + Add Music (ROSÉ Bruno Mars - APT) for ${account?.channelRoutePath() ?: "/u/channel/"}"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -174,15 +247,24 @@ fun CreateScreen(
             }
 
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(MediaType.SHORT, MediaType.VIDEO, MediaType.PHOTO).forEach { type ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(MediaType.SHORT, MediaType.VIDEO, MediaType.PHOTO, MediaType.MUSIC).forEach { type ->
                         FilterChip(
                             selected = selectedType == type,
                             onClick = {
+                                MusicTrackPlayer.stop()
                                 selectedType = type
                                 if (type == MediaType.PHOTO) {
-                                    localVideoPath = null
+                                    localMediaPath = null
+                                    mp3FileName = null
                                     durationSeconds = 0L
+                                } else if (type != MediaType.MUSIC) {
+                                    mp3FileName = null
                                 }
                             },
                             label = {
@@ -191,6 +273,7 @@ fun CreateScreen(
                                         MediaType.SHORT -> "Upload Short"
                                         MediaType.VIDEO -> "Video"
                                         MediaType.PHOTO -> "Photo"
+                                        MediaType.MUSIC -> "Music MP3"
                                     }
                                 )
                             },
@@ -200,216 +283,412 @@ fun CreateScreen(
                 }
             }
 
-            // Camera Studio Row: Camera Short & Camera Photo
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            if (selectedType == MediaType.PHOTO) {
-                                selectedType = MediaType.SHORT
-                            }
-                            activeCameraMode = CameraCaptureMode.SHORT_VIDEO
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MasterCardRed,
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .testTag("create_camera_video_button")
+            if (selectedType == MediaType.MUSIC) {
+                // Dedicated MP3 Upload & Cover Image Controls
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Camera Short", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-
-                    OutlinedButton(
-                        onClick = { activeCameraMode = CameraCaptureMode.PHOTO },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .testTag("create_camera_photo_button")
-                    ) {
-                        Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Camera Photo", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-
-            // Gallery Picker Row: Pick Video / Pick Photo
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            videoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                            )
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("create_pick_video_button")
-                    ) {
-                        Icon(Icons.Filled.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Pick Video")
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("create_pick_photo_button")
-                    ) {
-                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Pick Photo")
-                    }
-                }
-            }
-
-            // Add Music Section (Default/Featured: ROSÉ Bruno Mars - APT)
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = MaterialTheme.shapes.large,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Button(
+                            onClick = {
+                                mp3PickerLauncher.launch(arrayOf("audio/mpeg", "audio/mp3", "audio/*"))
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MasterCardRed,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .testTag("create_pick_mp3_button")
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Filled.MusicNote,
-                                    contentDescription = null,
-                                    tint = MasterCardAmber
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text("Add Music", style = MaterialTheme.typography.titleMedium)
-                            }
-                            OutlinedButton(
-                                onClick = { showMusicSheet = true },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("create_add_music_button")
-                            ) {
-                                Text(if (selectedMusic == null) "Add Music" else "Switch Track")
-                            }
+                            Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (mp3FileName != null) "Change MP3" else "Select MP3 File",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
-                        val music = selectedMusic
-                        if (music != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                MusicTrackBadge(
-                                    musicId = music.id,
-                                    musicLabel = music.displayLabel,
-                                    modifier = Modifier.weight(1f, fill = false)
+                        OutlinedButton(
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
-                                IconButton(onClick = { selectedMusic = null }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Remove Music")
-                                }
-                            }
-                        } else {
-                            FilterChip(
-                                selected = false,
-                                onClick = { selectedMusic = MusicCatalog.featuredAptTrack },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Filled.MusicNote,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text("Add: ${MusicCatalog.featuredAptTrack.displayLabel}") },
-                                modifier = Modifier.testTag("create_quick_add_apt_chip")
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .testTag("create_add_cover_image_button")
+                        ) {
+                            Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (thumbnailData != null) "Change Cover" else "Add Cover Image",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
-            }
 
-            // Media Preview Card
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = MaterialTheme.shapes.large,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
-                            .clip(MaterialTheme.shapes.large)
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center
+                // Cover Image + MP3 Audio Card Preview
+                item {
+                    val isPreviewPlaying = playingId == "draft_mp3_preview"
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        shape = MaterialTheme.shapes.large,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
-                        when {
-                            isProcessingMedia -> CircularProgressIndicator()
-                            previewBitmap != null -> {
-                                Image(
-                                    bitmap = previewBitmap,
-                                    contentDescription = "Selected Media Preview",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(ObsidianBlack, MasterCardRed.copy(alpha = 0.7f), MasterCardAmber.copy(alpha = 0.45f))
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                when {
+                                    isProcessingMedia -> CircularProgressIndicator(color = Color.White)
+                                    previewBitmap != null -> {
+                                        Image(
+                                            bitmap = previewBitmap,
+                                            contentDescription = "Music Cover Image Preview",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = 0.25f))
+                                        )
+                                    }
+                                    else -> {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Icon(
+                                                imageVector = Icons.Filled.AudioFile,
+                                                contentDescription = null,
+                                                tint = MasterCardAmber,
+                                                modifier = Modifier.size(44.dp)
+                                            )
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(
+                                                text = "Tap Add Cover Image for Album Art",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = Color.White.copy(alpha = 0.85f)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (!localMediaPath.isNullOrBlank()) {
+                                    Surface(
+                                        onClick = {
+                                            if (isPreviewPlaying) {
+                                                MusicTrackPlayer.stop()
+                                            } else {
+                                                MusicTrackPlayer.play(
+                                                    trackId = "draft_mp3_preview",
+                                                    scope = scope,
+                                                    localAudioPath = localMediaPath
+                                                )
+                                            }
+                                        },
+                                        shape = CircleShape,
+                                        color = if (isPreviewPlaying) MasterCardRed else Color.Black.copy(alpha = 0.72f),
+                                        border = BorderStroke(1.5.dp, Color.White),
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .testTag("create_mp3_preview_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (isPreviewPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                                contentDescription = if (isPreviewPlaying) "Stop MP3" else "Preview MP3",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(30.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
                                 Surface(
-                                    color = Color.Black.copy(alpha = 0.7f),
+                                    color = Color.Black.copy(alpha = 0.75f),
                                     shape = RoundedCornerShape(8.dp),
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
                                         .padding(10.dp)
                                 ) {
                                     Text(
-                                        text = if (selectedType == MediaType.PHOTO) "PHOTO READY"
-                                        else "${selectedType.displayName.uppercase()} • ${formatDuration(durationSeconds)}",
+                                        text = if (mp3FileName != null) {
+                                            "MP3 • ${formatDuration(durationSeconds)}"
+                                        } else {
+                                            "COVER ART PREVIEW"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
                             }
-                            else -> {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
                                     Icon(
-                                        imageVector = Icons.Filled.CloudUpload,
+                                        imageVector = Icons.Filled.MusicNote,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(40.dp)
+                                        tint = MasterCardAmber
                                     )
-                                    Spacer(Modifier.height(8.dp))
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = "Open Camera or Pick Video / Photo above",
+                                        text = mp3FileName ?: "No MP3 file chosen yet",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                }
+                                if (thumbnailData != null) {
+                                    IconButton(onClick = { thumbnailData = null }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Remove Cover Image")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Camera Studio Row: Camera Short & Camera Photo
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                if (selectedType == MediaType.PHOTO) {
+                                    selectedType = MediaType.SHORT
+                                }
+                                activeCameraMode = CameraCaptureMode.SHORT_VIDEO
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MasterCardRed,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .testTag("create_camera_video_button")
+                        ) {
+                            Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Camera Short", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+
+                        OutlinedButton(
+                            onClick = { activeCameraMode = CameraCaptureMode.PHOTO },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .testTag("create_camera_photo_button")
+                        ) {
+                            Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Camera Photo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+
+                // Gallery Picker Row: Pick Video / Pick Photo
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                videoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("create_pick_video_button")
+                        ) {
+                            Icon(Icons.Filled.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Pick Video")
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("create_pick_photo_button")
+                        ) {
+                            Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Pick Photo")
+                        }
+                    }
+                }
+
+                // Add Music Section (Default/Featured: ROSÉ Bruno Mars - APT + Uploaded MP3s)
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        shape = MaterialTheme.shapes.large,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Filled.MusicNote,
+                                        contentDescription = null,
+                                        tint = MasterCardAmber
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Add Music", style = MaterialTheme.typography.titleMedium)
+                                }
+                                OutlinedButton(
+                                    onClick = { showMusicSheet = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("create_add_music_button")
+                                ) {
+                                    Text(if (selectedMusic == null) "Add Music" else "Switch Track")
+                                }
+                            }
+
+                            val music = selectedMusic
+                            if (music != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    MusicTrackBadge(
+                                        musicId = music.id,
+                                        musicLabel = music.displayLabel,
+                                        coverImageData = music.coverImageData,
+                                        localAudioPath = music.localAudioPath,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    IconButton(onClick = { selectedMusic = null }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Remove Music")
+                                    }
+                                }
+                            } else {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { selectedMusic = MusicCatalog.featuredAptTrack },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.MusicNote,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text("Add: ${MusicCatalog.featuredAptTrack.displayLabel}") },
+                                    modifier = Modifier.testTag("create_quick_add_apt_chip")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Media Preview Card
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        shape = MaterialTheme.shapes.large,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .clip(MaterialTheme.shapes.large)
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when {
+                                isProcessingMedia -> CircularProgressIndicator()
+                                previewBitmap != null -> {
+                                    Image(
+                                        bitmap = previewBitmap,
+                                        contentDescription = "Selected Media Preview",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Surface(
+                                        color = Color.Black.copy(alpha = 0.7f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(10.dp)
+                                    ) {
+                                        Text(
+                                            text = if (selectedType == MediaType.PHOTO) "PHOTO READY"
+                                            else "${selectedType.displayName.uppercase()} • ${formatDuration(durationSeconds)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CloudUpload,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(40.dp)
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            text = "Open Camera or Pick Video / Photo above",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -421,13 +700,33 @@ fun CreateScreen(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it.take(100) },
-                    label = { Text("Title") },
-                    placeholder = { Text("Give your ${selectedType.displayName.lowercase()} a title") },
+                    label = { Text(if (selectedType == MediaType.MUSIC) "Track Title" else "Title") },
+                    placeholder = {
+                        Text(
+                            if (selectedType == MediaType.MUSIC) "Enter song or beat title"
+                            else "Give your ${selectedType.displayName.lowercase()} a title"
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("create_title_input")
                 )
+            }
+
+            if (selectedType == MediaType.MUSIC) {
+                item {
+                    OutlinedTextField(
+                        value = artist,
+                        onValueChange = { artist = it.take(100) },
+                        label = { Text("Artist Name") },
+                        placeholder = { Text("Artist or channel credit") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("create_artist_input")
+                    )
+                }
             }
 
             item {
@@ -459,21 +758,37 @@ fun CreateScreen(
                         val cleanTitle = title.trim()
                         if (cleanTitle.isEmpty()) {
                             errorMsg = "Please enter a title before publishing."
+                        } else if (selectedType == MediaType.MUSIC && mp3FileName == null && localMediaPath == null) {
+                            errorMsg = "Please select an MP3 audio file first."
                         } else {
                             errorMsg = null
-                            onPublish(
-                                selectedType,
-                                cleanTitle,
-                                caption.trim(),
-                                thumbnailData,
-                                localVideoPath,
-                                if (selectedType == MediaType.PHOTO) 0L else durationSeconds.coerceAtLeast(15L),
-                                selectedMusic
-                            )
+                            MusicTrackPlayer.stop()
+                            if (selectedType == MediaType.MUSIC) {
+                                onUploadMusicMp3(
+                                    cleanTitle,
+                                    artist.trim().ifBlank { account?.fullName ?: "MasterCard Creator" },
+                                    caption.trim(),
+                                    thumbnailData,
+                                    localMediaPath,
+                                    mp3FileName ?: "track.mp3",
+                                    durationSeconds.coerceAtLeast(15L)
+                                )
+                            } else {
+                                onPublish(
+                                    selectedType,
+                                    cleanTitle,
+                                    caption.trim(),
+                                    thumbnailData,
+                                    localMediaPath,
+                                    if (selectedType == MediaType.PHOTO) 0L else durationSeconds.coerceAtLeast(15L),
+                                    selectedMusic
+                                )
+                            }
                             title = ""
                             caption = ""
                             thumbnailData = null
-                            localVideoPath = null
+                            localMediaPath = null
+                            mp3FileName = null
                             durationSeconds = 0L
                             selectedMusic = MusicCatalog.featuredAptTrack
                         }
@@ -497,7 +812,7 @@ fun CreateScreen(
                         )
                     } else {
                         Text(
-                            text = "Publish ${selectedType.displayName}",
+                            text = if (selectedType == MediaType.MUSIC) "Upload Music MP3" else "Publish ${selectedType.displayName}",
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
@@ -511,6 +826,11 @@ fun CreateScreen(
     if (showMusicSheet) {
         MusicPickerBottomSheet(
             selectedTrack = selectedMusic,
+            uploadedTracks = uploadedTracks,
+            onUploadMp3Clicked = {
+                showMusicSheet = false
+                selectedType = MediaType.MUSIC
+            },
             onDismiss = { showMusicSheet = false },
             onSelectTrack = { track ->
                 selectedMusic = track
@@ -524,11 +844,12 @@ fun CreateScreen(
         CameraCaptureStudioDialog(
             initialMode = camMode,
             selectedMusic = selectedMusic,
+            uploadedTracks = uploadedTracks,
             onMusicChanged = { selectedMusic = it },
             onDismiss = { activeCameraMode = null },
             onPhotoCaptured = { uri ->
                 activeCameraMode = null
-                handlePhotoUri(uri)
+                handlePhotoOrCoverUri(uri)
             },
             onVideoCaptured = { uri ->
                 activeCameraMode = null

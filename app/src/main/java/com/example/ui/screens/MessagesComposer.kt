@@ -152,6 +152,8 @@ internal fun PendingAttachmentsPreview(
                     MusicTrackBadge(
                         musicId = track.id,
                         musicLabel = track.displayLabel,
+                        coverImageData = track.coverImageData,
+                        localAudioPath = track.localAudioPath,
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     IconButton(onClick = onClearMusic) {

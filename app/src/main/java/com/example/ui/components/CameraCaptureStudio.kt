@@ -95,6 +95,7 @@ enum class CameraCaptureMode {
 fun CameraCaptureStudioDialog(
     initialMode: CameraCaptureMode,
     selectedMusic: MusicTrack?,
+    uploadedTracks: List<MusicTrack> = emptyList(),
     onMusicChanged: (MusicTrack?) -> Unit,
     onDismiss: () -> Unit,
     onPhotoCaptured: (Uri) -> Unit,
@@ -490,7 +491,7 @@ fun CameraCaptureStudioDialog(
                                     val dir = File(context.filesDir, "camera_captures").apply { mkdirs() }
                                     val outFile = File(dir, "cam_short_${UUID.randomUUID()}.mp4")
                                     val fileOpts = FileOutputOptions.Builder(outFile).build()
-                                    selectedMusic?.let { MusicTrackPlayer.play(it.id, scope) }
+                                    selectedMusic?.let { MusicTrackPlayer.play(it.id, scope, it.localAudioPath) }
                                     val pending = vidCap.output.prepareRecording(context, fileOpts)
                                     val recording = pending.start(ContextCompat.getMainExecutor(context)) { event ->
                                         when (event) {
@@ -552,6 +553,7 @@ fun CameraCaptureStudioDialog(
     if (showMusicSheet) {
         MusicPickerBottomSheet(
             selectedTrack = selectedMusic,
+            uploadedTracks = uploadedTracks,
             onDismiss = { showMusicSheet = false },
             onSelectTrack = { track ->
                 onMusicChanged(track)

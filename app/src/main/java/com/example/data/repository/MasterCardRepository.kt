@@ -9,6 +9,7 @@ import com.example.data.model.AvatarPreset
 import com.example.data.model.ChannelProfile
 import com.example.data.model.ChatMessage
 import com.example.data.model.CommentItem
+import com.example.data.model.ConnectedSocialAccount
 import com.example.data.model.CreatorAccount
 import com.example.data.model.MediaPost
 import com.example.data.model.MediaType
@@ -16,6 +17,8 @@ import com.example.data.model.MessageThread
 import com.example.data.model.MusicTrack
 import com.example.data.model.NotifType
 import com.example.data.model.NotificationSoundOption
+import com.example.data.model.SocialPlatform
+import com.example.data.model.UploadedMusicTrack
 import com.example.data.model.UserAccount
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -131,6 +134,45 @@ class MasterCardRepository(
                 .map { snap ->
                     snap.toObjects(
                         ChannelProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    handleStreamError(error, uid, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    fun observeMusicTracks(userId: String): Flow<List<UploadedMusicTrack>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        val path = "musicTracks"
+        emitAll(
+            db.collection("musicTracks")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        UploadedMusicTrack::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    handleStreamError(error, uid, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    fun observeConnectedAccounts(channelId: String): Flow<List<ConnectedSocialAccount>> = flow {
+        val uid = requireUserId()
+        val path = "channels/$channelId/connectedAccounts"
+        emitAll(
+            db.collection("channels").document(channelId).collection("connectedAccounts")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        ConnectedSocialAccount::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
                 }
@@ -865,6 +907,156 @@ class MasterCardRepository(
         return try {
             val uid = requireUserId()
             val ref = db.collection("users").document(uid).collection("notifications").document(notifId)
+            docPath = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uploadMusicTrack(
+        account: UserAccount,
+        title: String,
+        artist: String,
+        coverImageData: String?,
+        localAudioPath: String?,
+        fileName: String,
+        durationSeconds: Long
+    ): Result<UploadedMusicTrack> {
+        var docPath = "musicTracks"
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = title.trim().take(100)
+            val cleanArtist = artist.trim().ifBlank { account.fullName.ifBlank { "MasterCard Creator" } }.take(100)
+            val cleanFileName = fileName.trim().ifBlank { "track.mp3" }.take(160)
+            require(cleanTitle.isNotEmpty()) { "Track title is required." }
+            if (coverImageData != null) {
+                require(coverImageData.length <= 220_000) { "Cover image is too large." }
+            }
+
+            val ref = db.collection("musicTracks").document()
+            docPath = ref.path
+            val channelId = account.activeChannelId()
+            val cleanDuration = durationSeconds.coerceIn(0L, 3600L)
+            val payload = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "channelId" to channelId,
+                "title" to cleanTitle,
+                "artist" to cleanArtist,
+                "coverImageData" to coverImageData,
+                "localAudioPath" to localAudioPath?.take(500),
+                "fileName" to cleanFileName,
+                "durationSeconds" to cleanDuration,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            ref.set(payload).await()
+            Result.success(
+                UploadedMusicTrack(
+                    id = ref.id,
+                    userId = uid,
+                    channelId = channelId,
+                    title = cleanTitle,
+                    artist = cleanArtist,
+                    coverImageData = coverImageData,
+                    localAudioPath = localAudioPath,
+                    fileName = cleanFileName,
+                    durationSeconds = cleanDuration
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMusicTrack(trackId: String): Result<Unit> {
+        var docPath = "musicTracks/$trackId"
+        return try {
+            requireUserId()
+            require(trackId.isNotBlank())
+            val ref = db.collection("musicTracks").document(trackId)
+            docPath = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun connectSocialAccount(
+        channelId: String,
+        platform: SocialPlatform,
+        accountHandle: String,
+        profileUrl: String
+    ): Result<Unit> {
+        var docPath = "channels/$channelId/connectedAccounts/${platform.name}"
+        return try {
+            val uid = requireUserId()
+            val cleanHandle = platform.normalizeHandle(accountHandle).take(80)
+            val rawUrl = profileUrl.trim().ifBlank { platform.buildProfileUrl(cleanHandle) }
+            val cleanUrl = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+                rawUrl.take(300)
+            } else {
+                "https://$rawUrl".take(300)
+            }
+            require(channelId.isNotBlank()) { "Channel ID is required." }
+            require(cleanHandle.isNotEmpty()) { "Enter your ${platform.displayName} handle or username." }
+            require(cleanUrl.length >= 8) { "Enter a valid ${platform.displayName} URL." }
+
+            val ref = db.collection("channels").document(channelId)
+                .collection("connectedAccounts").document(platform.name)
+            docPath = ref.path
+            val snap = ref.get().await()
+            if (!snap.exists()) {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "channelId" to channelId,
+                        "platform" to platform.name,
+                        "accountHandle" to cleanHandle,
+                        "profileUrl" to cleanUrl,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "accountHandle" to cleanHandle,
+                        "profileUrl" to cleanUrl,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun disconnectSocialAccount(
+        channelId: String,
+        platform: SocialPlatform
+    ): Result<Unit> {
+        var docPath = "channels/$channelId/connectedAccounts/${platform.name}"
+        return try {
+            requireUserId()
+            val ref = db.collection("channels").document(channelId)
+                .collection("connectedAccounts").document(platform.name)
             docPath = ref.path
             ref.delete().await()
             Result.success(Unit)

@@ -36,3 +36,13 @@ val GoldStart = Color(0xFF5E3B0C)
 val GoldEnd = Color(0xFFB57618)
 val StandardStart = Color(0xFF8C0918)
 val StandardEnd = Color(0xFFEB001B)
+
+// Connected Social Platforms Palette
+val YouTubeRed = Color(0xFFFF0000)
+val TikTokCyan = Color(0xFF25F4EE)
+val TikTokPink = Color(0xFFFE2C55)
+val FacebookBlue = Color(0xFF1877F2)
+val InstagramPink = Color(0xFFE1306C)
+val InstagramGold = Color(0xFFFCAF45)
+val ThreadsInk = Color(0xFF101010)
+

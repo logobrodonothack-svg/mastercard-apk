@@ -46,8 +46,8 @@
       "required": ["userId", "fullName", "email", "handle", "bio", "avatarPreset", "verified", "createdAt", "updatedAt"]
     },
     "ChannelProfile": {
-      "title": "Public Channel Profile",
-      "description": "Public channel metadata displayed on Channel Page (no PII).",
+      "title": "Public Channel Profile (/u/channel/)",
+      "description": "Public channel metadata displayed on /u/channel/ Page (no PII).",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -63,9 +63,42 @@
       },
       "required": ["userId", "accountId", "displayName", "handle", "bio", "avatarPreset", "verified", "createdAt", "updatedAt"]
     },
+    "ConnectedSocialAccount": {
+      "title": "Connected Social Platform Account",
+      "description": "Linked YouTube, TikTok, Facebook, Instagram, or Threads account on a channel.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "channelId": { "type": "string" },
+        "platform": { "type": "string", "enum": ["YOUTUBE", "TIKTOK", "FACEBOOK", "INSTAGRAM", "THREADS"] },
+        "accountHandle": { "type": "string" },
+        "profileUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "channelId", "platform", "accountHandle", "profileUrl", "createdAt", "updatedAt"]
+    },
+    "UploadedMusicTrack": {
+      "title": "Uploaded MP3 Music Track",
+      "description": "User-uploaded MP3 track with optional cover image for Create, Shorts, and Messages.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "channelId": { "type": "string" },
+        "title": { "type": "string" },
+        "artist": { "type": "string" },
+        "coverImageData": { "type": "string" },
+        "localAudioPath": { "type": "string" },
+        "fileName": { "type": "string" },
+        "durationSeconds": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "channelId", "title", "artist", "fileName", "durationSeconds", "createdAt", "updatedAt"]
+    },
     "MediaPost": {
-      "title": "Uploaded Video, Short, or Photo",
-      "description": "Creator post displayed on Home, Shorts, and Channel tabs.",
+      "title": "Uploaded Video, Short, Photo, or Music MP3",
+      "description": "Creator post displayed on Home, Shorts, and /u/channel/ tabs.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -75,7 +108,7 @@
         "authorAvatarPreset": { "type": "string" },
         "authorCustomPhotoData": { "type": "string" },
         "authorVerified": { "type": "boolean" },
-        "mediaType": { "type": "string", "enum": ["VIDEO", "SHORT", "PHOTO"] },
+        "mediaType": { "type": "string", "enum": ["VIDEO", "SHORT", "PHOTO", "MUSIC"] },
         "title": { "type": "string" },
         "caption": { "type": "string" },
         "thumbnailData": { "type": "string" },
@@ -95,7 +128,7 @@
     },
     "CommentItem": {
       "title": "Post or Channel Comment",
-      "description": "User comment on a video, photo, short, or channel wall.",
+      "description": "User comment on a video, photo, short, music post, or /u/channel/ wall.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -197,7 +230,9 @@
     "/users/{userId}/notifications/{notifId}": { "schema": { "$ref": "#/entities/AppNotification" }, "description": "Notifications list for userId" },
     "/channels/{channelId}": { "schema": { "$ref": "#/entities/ChannelProfile" }, "description": "Public creator channel profiles" },
     "/channels/{channelId}/comments/{commentId}": { "schema": { "$ref": "#/entities/CommentItem" }, "description": "Channel wall comments" },
-    "/posts/{postId}": { "schema": { "$ref": "#/entities/MediaPost" }, "description": "Public Videos, Shorts, and Photos" },
+    "/channels/{channelId}/connectedAccounts/{platformId}": { "schema": { "$ref": "#/entities/ConnectedSocialAccount" }, "description": "Connected YouTube/TikTok/Facebook/Instagram/Threads accounts" },
+    "/musicTracks/{trackId}": { "schema": { "$ref": "#/entities/UploadedMusicTrack" }, "description": "Uploaded MP3 tracks with cover image" },
+    "/posts/{postId}": { "schema": { "$ref": "#/entities/MediaPost" }, "description": "Public Videos, Shorts, Photos, and Music MP3 posts" },
     "/posts/{postId}/comments/{commentId}": { "schema": { "$ref": "#/entities/CommentItem" }, "description": "Comments on a specific post" }
   }
 }

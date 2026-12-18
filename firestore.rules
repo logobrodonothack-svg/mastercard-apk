@@ -32,11 +32,15 @@ service cloud.firestore {
     }
 
     function isValidMediaType(mediaType) {
-      return mediaType in ['VIDEO', 'SHORT', 'PHOTO'];
+      return mediaType in ['VIDEO', 'SHORT', 'PHOTO', 'MUSIC'];
     }
 
     function isValidNotifType(notifType) {
       return notifType in ['UPLOAD', 'COMMENT', 'ACCOUNT', 'SYSTEM'];
+    }
+
+    function isValidSocialPlatform(platform) {
+      return platform in ['YOUTUBE', 'TIKTOK', 'FACEBOOK', 'INSTAGRAM', 'THREADS'];
     }
 
     function isValidUserAccount(data) {
@@ -78,6 +82,31 @@ service cloud.firestore {
              data.avatarPreset is string && isValidAvatarPreset(data.avatarPreset) &&
              (!('customPhotoData' in data) || (data.customPhotoData is string && data.customPhotoData.size() <= 180000)) &&
              data.verified is bool &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidConnectedSocialAccount(data, expectedChannelId, expectedPlatformId) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.channelId is string && data.channelId == expectedChannelId &&
+             data.platform is string && isValidSocialPlatform(data.platform) &&
+             data.platform == expectedPlatformId &&
+             data.accountHandle is string && data.accountHandle.size() >= 1 && data.accountHandle.size() <= 80 &&
+             data.profileUrl is string && data.profileUrl.size() >= 8 && data.profileUrl.size() <= 300 &&
+             data.profileUrl.matches('^https?://.*') &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidUploadedMusicTrack(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             isValidId(data.channelId) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 100 &&
+             (!('coverImageData' in data) || (data.coverImageData is string && data.coverImageData.size() <= 220000)) &&
+             (!('localAudioPath' in data) || (data.localAudioPath is string && data.localAudioPath.size() <= 500)) &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160 &&
+             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 3600 &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp;
     }
@@ -325,7 +354,7 @@ service cloud.firestore {
       }
     }
 
-    // --- Public Community Channels (Zero PII) ---
+    // --- Public Community Channels (/u/channel/) & Connected Social Accounts ---
     match /channels/{channelId} {
       allow list: if isSignedIn();
       allow get: if isSignedIn() && isValidId(channelId);
@@ -380,9 +409,64 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(channelId) && isValidId(commentId) &&
                          existing().userId == request.auth.uid;
       }
+
+      match /connectedAccounts/{platformId} {
+        allow list: if isSignedIn();
+        allow get: if isSignedIn() && isValidId(channelId) && isValidId(platformId);
+        allow create: if isSignedIn() && isValidId(channelId) && isValidId(platformId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'channelId', 'platform', 'accountHandle',
+                           'profileUrl', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'channelId', 'platform', 'accountHandle',
+                           'profileUrl', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidConnectedSocialAccount(incoming(), channelId, platformId);
+
+        allow update: if isSignedIn() && isValidId(channelId) && isValidId(platformId) &&
+                         isValidConnectedSocialAccount(incoming(), channelId, platformId) &&
+                         existing().userId == request.auth.uid &&
+                         incoming().userId == existing().userId &&
+                         incoming().channelId == existing().channelId &&
+                         incoming().platform == existing().platform &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'accountHandle', 'profileUrl', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() && isValidId(channelId) && isValidId(platformId) &&
+                         existing().userId == request.auth.uid;
+      }
     }
 
-    // --- Public Media Posts (Videos, Shorts, Photos) & Comments ---
+    // --- Uploaded MP3 Music Tracks ---
+    match /musicTracks/{trackId} {
+      allow list: if isSignedIn();
+      allow get: if isSignedIn() && isValidId(trackId);
+      allow create: if isSignedIn() && isValidId(trackId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'channelId', 'title', 'artist',
+                         'fileName', 'durationSeconds', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'channelId', 'title', 'artist',
+                         'coverImageData', 'localAudioPath', 'fileName',
+                         'durationSeconds', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUploadedMusicTrack(incoming());
+
+      allow delete: if isSignedIn() && isValidId(trackId) && existing().userId == request.auth.uid;
+    }
+
+    // --- Public Media Posts (Videos, Shorts, Photos, Music MP3s) & Comments ---
     match /posts/{postId} {
       allow list: if isSignedIn();
       allow get: if isSignedIn() && isValidId(postId);
