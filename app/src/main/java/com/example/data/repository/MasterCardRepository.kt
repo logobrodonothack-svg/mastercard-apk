@@ -20,6 +20,8 @@ import com.example.data.model.MessageThread
 import com.example.data.model.MusicTrack
 import com.example.data.model.NotifType
 import com.example.data.model.NotificationSoundOption
+import com.example.data.model.ScheduledUpload
+import com.example.data.model.ScheduledUploadStatus
 import com.example.data.model.SearchHistoryItem
 import com.example.data.model.SearchMode
 import com.example.data.model.SocialPlatform
@@ -1437,7 +1439,8 @@ class MasterCardRepository(
                 "subscriptions",
                 "notifications",
                 "searchHistory",
-                "devices"
+                "devices",
+                "scheduledUploads"
             ).forEach { sub ->
                 val subSnap = userRef.collection(sub).get().await()
                 subSnap.documents.forEach { refsToDelete += it.reference }
@@ -1566,6 +1569,138 @@ class MasterCardRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeScheduledUploads(userId: String): Flow<List<ScheduledUpload>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        val path = "users/$uid/scheduledUploads"
+        emitAll(
+            db.collection("users").document(uid).collection("scheduledUploads")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        ScheduledUpload::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareBy<ScheduledUpload> {
+                            when (it.resolvedStatus()) {
+                                ScheduledUploadStatus.SCHEDULED -> 0
+                                ScheduledUploadStatus.PUBLISHED -> 1
+                                ScheduledUploadStatus.CANCELLED -> 2
+                            }
+                        }.thenBy { it.scheduledAtMillis }
+                    )
+                }
+                .catch { error ->
+                    handleStreamError(error, uid, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun createScheduledUpload(
+        mediaType: MediaType,
+        title: String,
+        caption: String,
+        scheduledAtMillis: Long,
+        musicTrack: MusicTrack? = null,
+        thumbnailData: String? = null,
+        localMediaPath: String? = null,
+        durationSeconds: Long = 0L
+    ): Result<String> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/scheduledUploads"
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = title.trim().take(100)
+            val cleanCaption = caption.trim().take(400)
+            require(cleanTitle.isNotEmpty()) { "Title is required to schedule an upload." }
+            require(scheduledAtMillis > 0L) { "Select a valid schedule date and time." }
+            if (thumbnailData != null) {
+                require(thumbnailData.length <= 220_000) { "Thumbnail is too large." }
+            }
+
+            val ref = db.collection("users").document(uid).collection("scheduledUploads").document()
+            docPath = ref.path
+            val payload = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "mediaType" to mediaType.name,
+                "title" to cleanTitle,
+                "caption" to cleanCaption,
+                "scheduledAtMillis" to scheduledAtMillis,
+                "status" to ScheduledUploadStatus.SCHEDULED.name,
+                "musicId" to musicTrack?.id?.take(80),
+                "musicTitle" to musicTrack?.title?.take(120),
+                "musicArtist" to musicTrack?.artist?.take(120),
+                "thumbnailData" to thumbnailData,
+                "localMediaPath" to localMediaPath?.take(500),
+                "durationSeconds" to durationSeconds.coerceIn(0L, 3600L),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            ref.set(payload).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateScheduledUpload(
+        scheduleId: String,
+        title: String? = null,
+        caption: String? = null,
+        scheduledAtMillis: Long? = null,
+        status: ScheduledUploadStatus? = null
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/scheduledUploads/$scheduleId"
+        return try {
+            val uid = requireUserId()
+            require(scheduleId.isNotBlank())
+            val ref = db.collection("users").document(uid).collection("scheduledUploads").document(scheduleId)
+            docPath = ref.path
+            val updates = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            title?.let {
+                val clean = it.trim().take(100)
+                require(clean.isNotEmpty()) { "Title cannot be empty." }
+                updates["title"] = clean
+            }
+            caption?.let { updates["caption"] = it.trim().take(400) }
+            scheduledAtMillis?.let {
+                require(it > 0L) { "Select a valid schedule time." }
+                updates["scheduledAtMillis"] = it
+            }
+            status?.let { updates["status"] = it.name }
+            ref.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteScheduledUpload(scheduleId: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/scheduledUploads/$scheduleId"
+        return try {
+            val uid = requireUserId()
+            require(scheduleId.isNotBlank())
+            val ref = db.collection("users").document(uid).collection("scheduledUploads").document(scheduleId)
+            docPath = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }

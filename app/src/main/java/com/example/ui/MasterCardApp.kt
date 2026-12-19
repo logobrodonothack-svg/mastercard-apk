@@ -76,8 +76,10 @@ import com.example.ui.components.SessionExpiredDialog
 import com.example.ui.screens.AccountSetupScreen
 import com.example.ui.screens.ChannelScreen
 import com.example.ui.screens.ConnectedAccountsScreen
+import com.example.ui.screens.CountdownsScreen
 import com.example.ui.screens.CreateScreen
 import com.example.ui.screens.DevicesScreen
+import com.example.ui.screens.HijriCalendarScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MediaDetailWatchScreen
@@ -88,6 +90,7 @@ import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ShortsScreen
 import com.example.ui.screens.SwitchAccountScreen
+import com.example.ui.screens.UploadScheduleScreen
 import com.example.ui.screens.VoiceSongMode
 import com.example.ui.screens.VoiceSongSearchScreen
 import com.example.ui.screens.YourActivityScreen
@@ -279,6 +282,7 @@ private fun AuthenticatedMasterCardShell(
     val notificationsState by viewModel.notificationsState.collectAsStateWithLifecycle()
     val searchHistoryState by viewModel.searchHistoryState.collectAsStateWithLifecycle()
     val devicesState by viewModel.devicesState.collectAsStateWithLifecycle()
+    val scheduledUploadsState by viewModel.scheduledUploadsState.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
     val feedbackMessage by viewModel.feedbackMessage.collectAsStateWithLifecycle()
 
@@ -395,6 +399,10 @@ private fun AuthenticatedMasterCardShell(
     var showConnectedAccounts by remember { mutableStateOf(false) }
     var showYourActivity by remember { mutableStateOf(false) }
     var showDevices by remember { mutableStateOf(false) }
+    var showHijriCalendar by remember { mutableStateOf(false) }
+    var hijriCalendarInitialYear by remember { mutableIntStateOf(1448) }
+    var showUploadSchedule by remember { mutableStateOf(false) }
+    var showCountdowns by remember { mutableStateOf(false) }
     var showSwitchAccount by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showNotifications by remember { mutableStateOf(false) }
@@ -517,6 +525,50 @@ private fun AuthenticatedMasterCardShell(
                     }
                 )
             }
+            showHijriCalendar -> {
+                HijriCalendarScreen(
+                    initialYear = hijriCalendarInitialYear,
+                    onBack = { showHijriCalendar = false }
+                )
+            }
+            showUploadSchedule -> {
+                UploadScheduleScreen(
+                    scheduledUploadsState = scheduledUploadsState,
+                    isSaving = isSaving,
+                    onBack = { showUploadSchedule = false },
+                    onCreateSchedule = { mediaType, title, caption, scheduledAtMillis ->
+                        viewModel.scheduleUpload(
+                            mediaType = mediaType,
+                            title = title,
+                            caption = caption,
+                            scheduledAtMillis = scheduledAtMillis
+                        )
+                    },
+                    onPublishNow = { item ->
+                        viewModel.publishScheduledUploadNow(
+                            context = context,
+                            account = account,
+                            item = item,
+                            uploadedTracks = uploadedTracks
+                        )
+                    },
+                    onReschedule = { scheduleId, newMillis ->
+                        viewModel.rescheduleUpload(scheduleId, newMillis)
+                    },
+                    onCancel = { scheduleId ->
+                        viewModel.updateScheduledUploadStatus(
+                            scheduleId = scheduleId,
+                            status = com.example.data.model.ScheduledUploadStatus.CANCELLED
+                        )
+                    },
+                    onDelete = viewModel::deleteScheduledUpload
+                )
+            }
+            showCountdowns -> {
+                CountdownsScreen(
+                    onBack = { showCountdowns = false }
+                )
+            }
             showConnectedAccounts -> {
                 ConnectedAccountsScreen(
                     account = account,
@@ -623,6 +675,16 @@ private fun AuthenticatedMasterCardShell(
                     onOpenConnectedAccounts = { showConnectedAccounts = true },
                     onOpenYourActivity = { showYourActivity = true },
                     onOpenDevices = { showDevices = true },
+                    onOpenHijriCalendar = {
+                        hijriCalendarInitialYear = 1448
+                        showHijriCalendar = true
+                    },
+                    onOpen309AhCalendar = {
+                        hijriCalendarInitialYear = 309
+                        showHijriCalendar = true
+                    },
+                    onOpenUploadSchedule = { showUploadSchedule = true },
+                    onOpenCountdowns = { showCountdowns = true },
                     onSignOut = onSignOut
                 )
             }
@@ -904,7 +966,21 @@ private fun AuthenticatedMasterCardShell(
                                                 durationSeconds = durationSec,
                                                 onComplete = { currentTab = MasterCardTab.HOME }
                                             )
-                                        }
+                                        },
+                                        onScheduleUpload = { mediaType, title, caption, scheduledAtMillis, musicTrack, thumbData, localPath, durationSec ->
+                                            viewModel.scheduleUpload(
+                                                mediaType = mediaType,
+                                                title = title,
+                                                caption = caption,
+                                                scheduledAtMillis = scheduledAtMillis,
+                                                musicTrack = musicTrack,
+                                                thumbnailData = thumbData,
+                                                localMediaPath = localPath,
+                                                durationSeconds = durationSec,
+                                                onComplete = { showUploadSchedule = true }
+                                            )
+                                        },
+                                        onOpenUploadSchedule = { showUploadSchedule = true }
                                     )
                                     MasterCardTab.MESSAGES -> MessagesScreen(
                                         threadsState = threadsState,

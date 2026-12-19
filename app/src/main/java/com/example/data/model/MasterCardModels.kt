@@ -544,6 +544,46 @@ data class DeviceSession(
     fun resolvedStatus(): DeviceStatus = DeviceStatus.fromRaw(status)
 }
 
+enum class ScheduledUploadStatus(val displayName: String) {
+    SCHEDULED("Scheduled"),
+    PUBLISHED("Published"),
+    CANCELLED("Cancelled");
+
+    companion object {
+        fun fromRaw(raw: String): ScheduledUploadStatus =
+            entries.firstOrNull { it.name == raw } ?: SCHEDULED
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ScheduledUpload(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val mediaType: String = MediaType.SHORT.name,
+    val title: String = "",
+    val caption: String = "",
+    val scheduledAtMillis: Long = 0L,
+    val status: String = ScheduledUploadStatus.SCHEDULED.name,
+    val musicId: String? = null,
+    val musicTitle: String? = null,
+    val musicArtist: String? = null,
+    val thumbnailData: String? = null,
+    val localMediaPath: String? = null,
+    val durationSeconds: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun resolvedMediaType(): MediaType = MediaType.fromRaw(mediaType)
+    fun resolvedStatus(): ScheduledUploadStatus = ScheduledUploadStatus.fromRaw(status)
+    fun formattedMusic(): String? = when {
+        musicId == "apt_rose_bruno" -> "ROSÉ Bruno Mars - APT"
+        !musicArtist.isNullOrBlank() && !musicTitle.isNullOrBlank() -> "$musicArtist - $musicTitle"
+        !musicTitle.isNullOrBlank() -> musicTitle
+        else -> null
+    }
+}
+
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>

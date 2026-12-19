@@ -18,9 +18,12 @@ import com.example.data.model.DraftCarouselItem
 import com.example.data.model.MediaPost
 import com.example.data.model.MediaType
 import com.example.data.model.MessageThread
+import com.example.data.model.MusicCatalog
 import com.example.data.model.MusicTrack
 import com.example.data.model.NotifType
 import com.example.data.model.NotificationSoundOption
+import com.example.data.model.ScheduledUpload
+import com.example.data.model.ScheduledUploadStatus
 import com.example.data.model.SearchHistoryItem
 import com.example.data.model.SearchMode
 import com.example.data.model.SocialPlatform
@@ -113,6 +116,9 @@ class MasterCardViewModel(
 
     val devicesState: StateFlow<UiState<List<DeviceSession>>> =
         repository.observeDevices(currentUserId).toUiStateFlow("devices")
+
+    val scheduledUploadsState: StateFlow<UiState<List<ScheduledUpload>>> =
+        repository.observeScheduledUploads(currentUserId).toUiStateFlow("scheduled uploads")
 
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
@@ -777,6 +783,149 @@ class MasterCardViewModel(
             } else {
                 _feedbackMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Could not log out device"
             }
+        }
+    }
+
+    fun scheduleUpload(
+        mediaType: MediaType,
+        title: String,
+        caption: String,
+        scheduledAtMillis: Long,
+        musicTrack: MusicTrack? = null,
+        thumbnailData: String? = null,
+        localMediaPath: String? = null,
+        durationSeconds: Long = 0L,
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.createScheduledUpload(
+                mediaType = mediaType,
+                title = title,
+                caption = caption,
+                scheduledAtMillis = scheduledAtMillis,
+                musicTrack = musicTrack,
+                thumbnailData = thumbnailData,
+                localMediaPath = localMediaPath,
+                durationSeconds = durationSeconds
+            )
+            if (res.isSuccess) {
+                repository.createNotification(
+                    title = "Upload Scheduled",
+                    body = "\"${title.trim().take(60)}\" queued in Upload Schedule.",
+                    notifType = NotifType.UPLOAD,
+                    soundName = NotificationSoundOption.CAROL_OF_THE_BELLS.label
+                )
+                _feedbackMessage.value = "Upload scheduled!"
+                onComplete()
+            } else {
+                _feedbackMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Could not schedule upload"
+            }
+            _isSaving.value = false
+        }
+    }
+
+    fun rescheduleUpload(scheduleId: String, newScheduledAtMillis: Long) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.updateScheduledUpload(
+                scheduleId = scheduleId,
+                scheduledAtMillis = newScheduledAtMillis,
+                status = ScheduledUploadStatus.SCHEDULED
+            )
+            _feedbackMessage.value = if (res.isSuccess) {
+                "Upload rescheduled"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Could not reschedule upload"
+            }
+            _isSaving.value = false
+        }
+    }
+
+    fun updateScheduledUploadStatus(scheduleId: String, status: ScheduledUploadStatus) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.updateScheduledUpload(scheduleId = scheduleId, status = status)
+            _feedbackMessage.value = if (res.isSuccess) {
+                "Marked ${status.displayName}"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Could not update schedule"
+            }
+            _isSaving.value = false
+        }
+    }
+
+    fun publishScheduledUploadNow(
+        context: Context,
+        account: UserAccount,
+        item: ScheduledUpload,
+        uploadedTracks: List<MusicTrack>
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val track = item.musicId?.let { MusicCatalog.findById(it, uploadedTracks) }
+                ?: if (!item.musicTitle.isNullOrBlank()) {
+                    MusicTrack(
+                        id = item.musicId.orEmpty().ifBlank { "custom" },
+                        title = item.musicTitle,
+                        artist = item.musicArtist.orEmpty(),
+                        displayLabel = item.formattedMusic().orEmpty(),
+                        durationLabel = "Audio"
+                    )
+                } else null
+            val postRes = repository.publishPost(
+                account = account,
+                mediaType = item.resolvedMediaType(),
+                title = item.title,
+                caption = item.caption,
+                thumbnailData = item.thumbnailData,
+                localMediaPath = item.localMediaPath,
+                durationSeconds = item.durationSeconds,
+                musicTrack = track
+            )
+            if (postRes.isSuccess) {
+                repository.updateScheduledUpload(
+                    scheduleId = item.id,
+                    status = ScheduledUploadStatus.PUBLISHED
+                )
+                val sound = account.resolvedSound()
+                val notifTitle = "Scheduled ${item.resolvedMediaType().displayName} Published"
+                val notifBody = "\"${item.title}\" is now live on ${account.fullName}'s channel."
+                repository.createNotification(
+                    title = notifTitle,
+                    body = notifBody,
+                    notifType = NotifType.UPLOAD,
+                    soundName = sound.label,
+                    channelId = account.activeChannelId(),
+                    postId = postRes.getOrNull()
+                )
+                if (account.pushNotificationsEnabled) {
+                    AppNotificationHelper.showPushNotification(
+                        context = context,
+                        title = notifTitle,
+                        body = notifBody,
+                        soundOption = sound,
+                        scope = viewModelScope
+                    )
+                }
+                _feedbackMessage.value = "Published \"${item.title}\"!"
+            } else {
+                _feedbackMessage.value = postRes.exceptionOrNull()?.localizedMessage ?: "Failed to publish scheduled upload"
+            }
+            _isSaving.value = false
+        }
+    }
+
+    fun deleteScheduledUpload(scheduleId: String) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.deleteScheduledUpload(scheduleId)
+            _feedbackMessage.value = if (res.isSuccess) {
+                "Scheduled upload deleted"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Failed to delete scheduled upload"
+            }
+            _isSaving.value = false
         }
     }
 

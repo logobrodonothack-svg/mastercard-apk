@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
@@ -34,7 +35,9 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -80,6 +83,10 @@ fun SettingsScreen(
     onOpenConnectedAccounts: () -> Unit,
     onOpenYourActivity: () -> Unit,
     onOpenDevices: () -> Unit,
+    onOpenHijriCalendar: () -> Unit,
+    onOpen309AhCalendar: () -> Unit,
+    onOpenUploadSchedule: () -> Unit,
+    onOpenCountdowns: () -> Unit,
     onSignOut: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -372,6 +379,58 @@ fun SettingsScreen(
                             Icon(Icons.Filled.Devices, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Devices (Manage & Log out)")
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenHijriCalendar,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_hijri_calendar_button")
+                        ) {
+                            Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Hijri Calendar (1442 / 1445 / 1448)")
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpen309AhCalendar,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_309_ah_calendar_button")
+                        ) {
+                            Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("309 AH Calendar (All 12 Months)")
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenUploadSchedule,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_upload_schedule_button")
+                        ) {
+                            Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Upload Schedule")
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenCountdowns,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_countdowns_button")
+                        ) {
+                            Icon(Icons.Filled.Timer, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Countdowns (New Year, Ramzan, Christmas, Islamic NY, Halloween)")
                         }
                     }
                 }

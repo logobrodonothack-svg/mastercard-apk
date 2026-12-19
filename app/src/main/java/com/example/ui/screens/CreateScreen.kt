@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -126,7 +127,18 @@ fun CreateScreen(
         localAudioPath: String?,
         fileName: String,
         durationSeconds: Long
-    ) -> Unit
+    ) -> Unit,
+    onScheduleUpload: (
+        mediaType: MediaType,
+        title: String,
+        caption: String,
+        scheduledAtMillis: Long,
+        musicTrack: MusicTrack?,
+        thumbnailData: String?,
+        localMediaPath: String?,
+        durationSeconds: Long
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onOpenUploadSchedule: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1117,6 +1129,64 @@ fun CreateScreen(
                             text = buttonText,
                             style = MaterialTheme.typography.titleMedium
                         )
+                    }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val cleanTitle = title.trim()
+                            if (cleanTitle.isEmpty()) {
+                                errorMsg = "Enter a title before scheduling."
+                            } else {
+                                errorMsg = null
+                                showScheduleDateTimePicker(context) { pickedMillis ->
+                                    onScheduleUpload(
+                                        selectedType,
+                                        cleanTitle,
+                                        caption.trim(),
+                                        pickedMillis,
+                                        selectedMusic,
+                                        thumbnailData,
+                                        localMediaPath,
+                                        if (selectedType == MediaType.PHOTO) 0L else durationSeconds.coerceAtLeast(15L)
+                                    )
+                                    title = ""
+                                    caption = ""
+                                    thumbnailData = null
+                                    localMediaPath = null
+                                    mp3FileName = null
+                                    durationSeconds = 0L
+                                    draftItems = emptyList()
+                                    selectedMusic = MusicCatalog.featuredAptTrack
+                                }
+                            }
+                        },
+                        enabled = !isSaving && !isProcessingMedia,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("create_schedule_upload_button")
+                    ) {
+                        Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Schedule Upload", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenUploadSchedule,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("create_view_schedule_button")
+                    ) {
+                        Text("Queue")
                     }
                 }
             }

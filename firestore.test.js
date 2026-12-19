@@ -491,5 +491,54 @@ test("Channel coverImageData updates and DeviceSession log out enforce owner-onl
   );
 });
 
+test("Scheduled uploads enforce owner isolation and status transitions", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const scheduleAt = Date.now() + 86400000;
 
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("scheduledUploads").doc("sched_1").set({
+      userId: ALICE_UID,
+      mediaType: "SHORT",
+      title: "Ramzan Special Short",
+      caption: "Scheduled greeting #ramzan",
+      scheduledAtMillis: scheduleAt,
+      status: "SCHEDULED",
+      durationSeconds: 30,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
 
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("scheduledUploads").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("scheduledUploads").doc("sched_1").update({
+      status: "CANCELLED",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("scheduledUploads").doc("sched_bad").set({
+      userId: ALICE_UID,
+      mediaType: "SHORT",
+      title: "Bad status",
+      caption: "",
+      scheduledAtMillis: scheduleAt,
+      status: "INVALID",
+      durationSeconds: 15,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("scheduledUploads").doc("sched_1").update({
+      status: "PUBLISHED",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("scheduledUploads").doc("sched_1").delete()
+  );
+});

@@ -255,6 +255,28 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "deviceName", "deviceModel", "platformVersion", "status", "createdAt", "updatedAt"]
+    },
+    "ScheduledUpload": {
+      "title": "Scheduled Media Upload",
+      "description": "Private creator upload schedule entry with future publish timestamp.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["VIDEO", "SHORT", "PHOTO", "MUSIC"] },
+        "title": { "type": "string" },
+        "caption": { "type": "string" },
+        "scheduledAtMillis": { "type": "integer" },
+        "status": { "type": "string", "enum": ["SCHEDULED", "PUBLISHED", "CANCELLED"] },
+        "musicId": { "type": "string" },
+        "musicTitle": { "type": "string" },
+        "musicArtist": { "type": "string" },
+        "thumbnailData": { "type": "string" },
+        "localMediaPath": { "type": "string" },
+        "durationSeconds": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "mediaType", "title", "caption", "scheduledAtMillis", "status", "durationSeconds", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -267,6 +289,7 @@
     "/users/{userId}/notifications/{notifId}": { "schema": { "$ref": "#/entities/AppNotification" }, "description": "Notifications list for userId" },
     "/users/{userId}/searchHistory/{historyId}": { "schema": { "$ref": "#/entities/SearchHistoryItem" }, "description": "Recent text, voice, and song searches for userId" },
     "/users/{userId}/devices/{deviceId}": { "schema": { "$ref": "#/entities/DeviceSession" }, "description": "Signed-in device sessions for userId" },
+    "/users/{userId}/scheduledUploads/{scheduleId}": { "schema": { "$ref": "#/entities/ScheduledUpload" }, "description": "Scheduled uploads for userId" },
     "/channels/{channelId}": { "schema": { "$ref": "#/entities/ChannelProfile" }, "description": "Public creator channel profiles" },
     "/channels/{channelId}/comments/{commentId}": { "schema": { "$ref": "#/entities/CommentItem" }, "description": "Channel wall comments" },
     "/channels/{channelId}/connectedAccounts/{platformId}": { "schema": { "$ref": "#/entities/ConnectedSocialAccount" }, "description": "Connected YouTube/TikTok/Facebook/Instagram/Threads accounts" },

@@ -213,6 +213,23 @@ service cloud.firestore {
              data.updatedAt is timestamp;
     }
 
+    function isValidScheduledUpload(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.mediaType is string && isValidMediaType(data.mediaType) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.caption is string && data.caption.size() <= 400 &&
+             data.scheduledAtMillis is int && data.scheduledAtMillis > 0 &&
+             data.status is string && data.status in ['SCHEDULED', 'PUBLISHED', 'CANCELLED'] &&
+             (!('musicId' in data) || (data.musicId is string && data.musicId.size() <= 80)) &&
+             (!('musicTitle' in data) || (data.musicTitle is string && data.musicTitle.size() <= 120)) &&
+             (!('musicArtist' in data) || (data.musicArtist is string && data.musicArtist.size() <= 120)) &&
+             (!('thumbnailData' in data) || (data.thumbnailData is string && data.thumbnailData.size() <= 220000)) &&
+             (!('localMediaPath' in data) || (data.localMediaPath is string && data.localMediaPath.size() <= 500)) &&
+             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 3600 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
     // --- User Private Collections ---
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -430,6 +447,38 @@ service cloud.firestore {
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'deviceName', 'deviceModel', 'platformVersion', 'status', 'updatedAt'
+                         ]);
+      }
+
+      // Scheduled Uploads (Upload Schedule)
+      match /scheduledUploads/{scheduleId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(scheduleId);
+        allow create: if isOwner(userId) && isValidId(scheduleId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'mediaType', 'title', 'caption',
+                           'scheduledAtMillis', 'status', 'durationSeconds',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'mediaType', 'title', 'caption',
+                           'scheduledAtMillis', 'status',
+                           'musicId', 'musicTitle', 'musicArtist',
+                           'thumbnailData', 'localMediaPath', 'durationSeconds',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidScheduledUpload(incoming());
+
+        allow update: if isOwner(userId) && isValidId(scheduleId) &&
+                         isValidScheduledUpload(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'caption', 'scheduledAtMillis', 'status', 'updatedAt'
                          ]);
       }
     }
